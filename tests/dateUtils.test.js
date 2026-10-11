@@ -6,7 +6,9 @@ import {
   getDueCategory,
   formatRelative,
   getForecast,
-  calculateStreak
+  calculateStreak,
+  isSameDay,
+  isReviewedToday
 } from '../src/core/dateUtils.js';
 
 test('isDue correctly detects today and overdue dates', () => {
@@ -74,4 +76,47 @@ test('calculateStreak counts consecutive active days', () => {
 
   const streak = calculateStreak(reviews, ref);
   assert.equal(streak, 3);
+});
+
+test('isSameDay correctly identifies same calendar day regardless of time', () => {
+  const refDay = new Date(2026, 9, 11, 12, 0, 0); // Oct 11 noon
+  const d1 = new Date(2026, 9, 11, 2, 30, 0);   // Oct 11 early morning
+  const d2 = new Date(2026, 9, 11, 23, 45, 0);  // Oct 11 late night
+  const d3 = new Date(2026, 9, 12, 0, 1, 0);    // Oct 12 tomorrow
+
+  assert.equal(isSameDay(d1, refDay), true);
+  assert.equal(isSameDay(d2, refDay), true);
+  assert.equal(isSameDay(d3, refDay), false);
+  assert.equal(isSameDay(null, refDay), false);
+});
+
+test('isReviewedToday returns true if problem was already reviewed today', () => {
+  const today = new Date(2026, 9, 11, 12, 0, 0);
+
+  // Case 1: lastReviewedDate is today
+  const prob1 = {
+    slug: 'two-sum',
+    lastReviewedDate: new Date(2026, 9, 11, 9, 30, 0).toISOString()
+  };
+  assert.equal(isReviewedToday(prob1, today), true);
+
+  // Case 2: lastReviewedDate is yesterday
+  const prob2 = {
+    slug: 'two-sum',
+    lastReviewedDate: new Date(2026, 9, 10, 15, 0, 0).toISOString()
+  };
+  assert.equal(isReviewedToday(prob2, today), false);
+
+  // Case 3: reviews array has entry from today
+  const prob3 = {
+    slug: 'two-sum',
+    lastReviewedDate: new Date(2026, 9, 9, 0, 0, 0).toISOString(),
+    reviews: [{ date: new Date(2026, 9, 11, 8, 0, 0).toISOString() }]
+  };
+  assert.equal(isReviewedToday(prob3, today), true);
+
+  // Case 4: No reviews
+  const prob4 = { slug: 'new-problem' };
+  assert.equal(isReviewedToday(prob4, today), false);
+  assert.equal(isReviewedToday(null, today), false);
 });

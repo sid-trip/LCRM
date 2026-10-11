@@ -5,6 +5,22 @@
     d.setHours(0, 0, 0, 0);
     return d;
   }
+  function isSameDay(date1, date2 = /* @__PURE__ */ new Date()) {
+    if (!date1 || !date2) return false;
+    const d1 = startOfDay(new Date(date1));
+    const d2 = startOfDay(new Date(date2));
+    return d1.getTime() === d2.getTime();
+  }
+  function isReviewedToday(problem, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!problem) return false;
+    if (problem.lastReviewedDate && isSameDay(problem.lastReviewedDate, referenceDate)) {
+      return true;
+    }
+    if (Array.isArray(problem.reviews) && problem.reviews.some((r) => isSameDay(r.date, referenceDate))) {
+      return true;
+    }
+    return false;
+  }
   function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
     if (!dueDate) return false;
     const target = startOfDay(new Date(dueDate));
@@ -719,6 +735,21 @@ query getQuestionDetail($titleSlug: String!) {
     const history = await getFromStorage(STORAGE_KEYS.REVIEWS);
     return Array.isArray(history) ? history : [];
   }
+  async function recordSubmissionOnly(slug, submissionMeta, baseDate = /* @__PURE__ */ new Date()) {
+    if (!slug) return null;
+    const cleanSlug = slug.toLowerCase();
+    const problem = await getProblem(cleanSlug);
+    if (!problem) return null;
+    if (submissionMeta) {
+      if (!Array.isArray(problem.submissions)) problem.submissions = [];
+      problem.submissions.push({
+        date: baseDate.toISOString(),
+        ...submissionMeta
+      });
+      await saveProblem(problem);
+    }
+    return problem;
+  }
   async function logReview({
     slug,
     rating = RECALL_RATINGS.GOOD,
@@ -726,12 +757,28 @@ query getQuestionDetail($titleSlug: String!) {
     submissionMeta = null,
     problemDetails = null,
     pastSolveDates = null,
-    baseDate = /* @__PURE__ */ new Date()
+    baseDate = /* @__PURE__ */ new Date(),
+    preventDuplicateDailyReview = false
   }) {
     if (!slug) throw new Error("Cannot log review without problem slug");
     const cleanSlug = slug.toLowerCase();
     const settings = await getSettings();
     let problem = await getProblem(cleanSlug);
+    if (preventDuplicateDailyReview && isReviewedToday(problem, baseDate)) {
+      if (submissionMeta) {
+        await recordSubmissionOnly(cleanSlug, submissionMeta, baseDate);
+      }
+      return {
+        problem,
+        alreadyReviewedToday: true,
+        srsUpdate: {
+          interval: problem.interval,
+          nextReviewDate: problem.nextReviewDate,
+          repetitions: problem.repetitions,
+          easeFactor: problem.easeFactor
+        }
+      };
+    }
     if (!problem) {
       problem = {
         slug: cleanSlug,

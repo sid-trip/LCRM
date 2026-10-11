@@ -4,7 +4,7 @@
  */
 
 import { calculateNextReview, reconstructScheduleFromHistory, disperseBacklog, DEFAULT_SETTINGS, RECALL_RATINGS } from './srs.js';
-import { isDue, calculateStreak } from './dateUtils.js';
+import { isDue, calculateStreak, isReviewedToday, isSameDay } from './dateUtils.js';
 import {
   fetchAllSolvedProblemsFromSession,
   fetchUserSubmissionHistory,
@@ -182,6 +182,27 @@ export async function getReviewHistory() {
 }
 
 /**
+ * Records submission metadata for a problem without advancing or altering its SRS schedule.
+ * Used when resubmitting a problem already recorded on the same day.
+ */
+export async function recordSubmissionOnly(slug, submissionMeta, baseDate = new Date()) {
+  if (!slug) return null;
+  const cleanSlug = slug.toLowerCase();
+  const problem = await getProblem(cleanSlug);
+  if (!problem) return null;
+
+  if (submissionMeta) {
+    if (!Array.isArray(problem.submissions)) problem.submissions = [];
+    problem.submissions.push({
+      date: baseDate.toISOString(),
+      ...submissionMeta
+    });
+    await saveProblem(problem);
+  }
+  return problem;
+}
+
+/**
  * Records a review / solve event and updates the SRS schedule
  */
 export async function logReview({
@@ -191,13 +212,31 @@ export async function logReview({
   submissionMeta = null,
   problemDetails = null,
   pastSolveDates = null,
-  baseDate = new Date()
+  baseDate = new Date(),
+  preventDuplicateDailyReview = false
 }) {
   if (!slug) throw new Error('Cannot log review without problem slug');
   const cleanSlug = slug.toLowerCase();
 
   const settings = await getSettings();
   let problem = await getProblem(cleanSlug);
+
+  // If problem was already reviewed today and deduplication is requested, do not advance schedule
+  if (preventDuplicateDailyReview && isReviewedToday(problem, baseDate)) {
+    if (submissionMeta) {
+      await recordSubmissionOnly(cleanSlug, submissionMeta, baseDate);
+    }
+    return {
+      problem,
+      alreadyReviewedToday: true,
+      srsUpdate: {
+        interval: problem.interval,
+        nextReviewDate: problem.nextReviewDate,
+        repetitions: problem.repetitions,
+        easeFactor: problem.easeFactor
+      }
+    };
+  }
 
   // If problem is not tracked yet, initialize it
   if (!problem) {

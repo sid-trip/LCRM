@@ -4,9 +4,9 @@
  */
 
 import { fetchProblemDetails, parseSlugFromUrl, extractProblemFromDOM, fetchProblemSubmissionHistory, fetchCurrentUserInfo } from '../core/leetcode.js';
-import { getProblem, logReview, getSettings, saveSettings } from '../core/storage.js';
+import { getProblem, logReview, getSettings, saveSettings, recordSubmissionOnly } from '../core/storage.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
-import { isDue, formatRelative, formatDate } from '../core/dateUtils.js';
+import { isDue, formatRelative, formatDate, isReviewedToday } from '../core/dateUtils.js';
 
 let lastProcessedSubmissionTime = 0;
 let lastProcessedSubmissionId = null;
@@ -105,7 +105,35 @@ async function handleAcceptedSubmission(submissionDetails) {
 
   const existingRecord = await getProblem(slug);
 
-  // 3. If autoScheduleDefault is enabled (default), save automatically without asking
+  // 3. Deduplicate multiple submissions on the same day:
+  // Only mark the first successful submission per day per problem.
+  // If resubmitted on the same day, do NOT recount days or advance schedule.
+  if (existingRecord && isReviewedToday(existingRecord)) {
+    if (submissionDetails) {
+      try {
+        await recordSubmissionOnly(slug, submissionDetails);
+      } catch {
+        // Ignore
+      }
+    }
+
+    updateFloatingWidget();
+
+    const nextStr = existingRecord.nextReviewDate
+      ? formatRelative(existingRecord.nextReviewDate).toUpperCase()
+      : `${existingRecord.interval || 1}D`;
+
+    const titlePrefix = (problemMeta.frontendId && problemMeta.frontendId !== '?')
+      ? `#${problemMeta.frontendId} `
+      : '';
+
+    showPixelToast(
+      `★ ${titlePrefix}ALREADY RECORDED TODAY! • NEXT: ${nextStr} ★`
+    );
+    return;
+  }
+
+  // 4. If autoScheduleDefault is enabled (default), save automatically without asking
   if (settings.autoScheduleDefault !== false) {
     const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
     const ratingLabels = { 1: 'AGAIN', 2: 'HARD', 3: 'GOOD', 4: 'EASY' };

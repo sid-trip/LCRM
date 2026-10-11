@@ -12,6 +12,30 @@ export function startOfDay(date = new Date()) {
 }
 
 /**
+ * Returns true if two dates fall on the same calendar day
+ */
+export function isSameDay(date1, date2 = new Date()) {
+  if (!date1 || !date2) return false;
+  const d1 = startOfDay(new Date(date1));
+  const d2 = startOfDay(new Date(date2));
+  return d1.getTime() === d2.getTime();
+}
+
+/**
+ * Checks if a problem has already been reviewed/recorded on a given calendar day
+ */
+export function isReviewedToday(problem, referenceDate = new Date()) {
+  if (!problem) return false;
+  if (problem.lastReviewedDate && isSameDay(problem.lastReviewedDate, referenceDate)) {
+    return true;
+  }
+  if (Array.isArray(problem.reviews) && problem.reviews.some(r => isSameDay(r.date, referenceDate))) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Returns true if the item is due on or before today
  */
 export function isDue(dueDate, referenceDate = new Date()) {

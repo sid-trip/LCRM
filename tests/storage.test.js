@@ -11,7 +11,8 @@ import {
   exportData,
   importData,
   clearAllData,
-  getSettings
+  getSettings,
+  recordSubmissionOnly
 } from '../src/core/storage.js';
 import { RECALL_RATINGS } from '../src/core/srs.js';
 
@@ -139,5 +140,67 @@ test('Settings includes autoScheduleDefault and defaultRecallRating defaults', a
   const settings = await getSettings();
   assert.equal(settings.autoScheduleDefault, true);
   assert.equal(settings.defaultRecallRating, 3);
+});
+
+test('recordSubmissionOnly saves submission metadata without modifying SRS schedule', async () => {
+  await clearAllData();
+  const originalDate = new Date('2026-10-15T12:00:00.000Z').toISOString();
+
+  await saveProblem({
+    slug: 'two-sum',
+    interval: 4,
+    repetitions: 2,
+    nextReviewDate: originalDate,
+    lastReviewedDate: '2026-10-11T09:00:00.000Z'
+  });
+
+  const updated = await recordSubmissionOnly('two-sum', {
+    runtime: '3 ms',
+    memory: '16.1 MB',
+    lang: 'python3'
+  }, new Date('2026-10-11T14:30:00.000Z'));
+
+  assert.equal(updated.interval, 4, 'Interval must remain unchanged');
+  assert.equal(updated.repetitions, 2, 'Repetitions must remain unchanged');
+  assert.equal(updated.nextReviewDate, originalDate, 'Next review date must NOT be recalculated');
+  assert.equal(updated.submissions.length, 1);
+  assert.equal(updated.submissions[0].runtime, '3 ms');
+});
+
+test('logReview with preventDuplicateDailyReview prevents recount of days on same-day resubmissions', async () => {
+  await clearAllData();
+  const morning = new Date('2026-10-11T09:00:00.000Z');
+  const afternoon = new Date('2026-10-11T15:00:00.000Z');
+
+  // First solve in morning
+  const firstSolve = await logReview({
+    slug: 'coin-change',
+    rating: RECALL_RATINGS.GOOD,
+    baseDate: morning,
+    preventDuplicateDailyReview: true
+  });
+
+  assert.equal(firstSolve.alreadyReviewedToday, undefined);
+  assert.equal(firstSolve.srsUpdate.interval, 1);
+  assert.equal(firstSolve.srsUpdate.repetitions, 1);
+
+  // Resubmission of the same problem in the afternoon of the same day
+  const secondSolve = await logReview({
+    slug: 'coin-change',
+    rating: RECALL_RATINGS.GOOD,
+    baseDate: afternoon,
+    preventDuplicateDailyReview: true,
+    submissionMeta: { runtime: '10 ms', memory: '15 MB' }
+  });
+
+  assert.equal(secondSolve.alreadyReviewedToday, true, 'Must detect as already reviewed today');
+  assert.equal(secondSolve.srsUpdate.interval, 1, 'Interval must NOT advance on same-day resubmission');
+  assert.equal(secondSolve.srsUpdate.repetitions, 1, 'Repetitions must NOT recount on same-day resubmission');
+
+  const record = await getProblem('coin-change');
+  assert.equal(record.interval, 1);
+  assert.equal(record.repetitions, 1);
+  // Submission was still recorded
+  assert.equal(record.submissions.length, 1);
 });
 
