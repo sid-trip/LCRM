@@ -43,7 +43,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-export async function updateExtensionBadge() {
+async function updateExtensionBadge() {
   try {
     const dueProblems = await getDueProblems();
     const count = dueProblems.length;

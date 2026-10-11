@@ -60,7 +60,7 @@ async function build() {
     entryPoints: [path.join(SRC_DIR, 'background/background.js')],
     bundle: true,
     outfile: path.join(DIST_DIR, 'background/background.js'),
-    format: 'esm',
+    format: 'iife',
     target: 'chrome110'
   });
 
@@ -78,7 +78,7 @@ async function build() {
     entryPoints: [path.join(SRC_DIR, 'popup/popup.js')],
     bundle: true,
     outfile: path.join(DIST_DIR, 'popup/popup.js'),
-    format: 'esm',
+    format: 'iife',
     target: 'chrome110'
   });
 

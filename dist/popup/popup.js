@@ -1,481 +1,482 @@
-// src/core/srs.js
-var RECALL_RATINGS = {
-  AGAIN: 1,
-  // Complete blackout, needed solution
-  HARD: 2,
-  // Recalled with significant struggle or hints
-  GOOD: 3,
-  // Standard recall with reasonable effort
-  EASY: 4
-  // Immediate, effortless optimal solution
-};
-var DEFAULT_LEITNER_STAGES = [1, 3, 7, 14, 30, 60];
-var DEFAULT_SETTINGS = {
-  algorithm: "sm2",
-  // 'sm2' | 'leitner'
-  leitnerStages: DEFAULT_LEITNER_STAGES,
-  dailyReminderEnabled: true,
-  dailyReminderHour: 9,
-  // 9:00 AM
-  autoPromptOnSolve: true,
-  theme: "dark",
-  targetDailyReviews: 5
-};
-function calculateNextReview(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
-  const algorithm = settings && settings.algorithm || "sm2";
-  if (algorithm === "leitner") {
-    return calculateLeitnerReview(currentRecord, rating, settings, baseDate);
-  }
-  return calculateSM2Review(currentRecord, rating, settings, baseDate);
-}
-function calculateSM2Review(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
-  let repetitions = currentRecord.repetitions || 0;
-  let easeFactor = currentRecord.easeFactor || 2.5;
-  let interval = currentRecord.interval || 0;
-  const sm2Grade = rating === 1 ? 2 : rating === 2 ? 3 : rating === 3 ? 4 : 5;
-  if (rating === RECALL_RATINGS.AGAIN) {
-    repetitions = 0;
-    interval = 1;
-    easeFactor = Math.max(1.3, easeFactor - 0.2);
-  } else if (rating === RECALL_RATINGS.HARD) {
-    repetitions += 1;
-    if (repetitions === 1) {
-      interval = 1;
-    } else if (repetitions === 2) {
-      interval = 2;
-    } else {
-      interval = Math.max(interval + 1, Math.round(interval * 1.2));
-    }
-    easeFactor = Math.max(1.3, easeFactor - 0.15);
-  } else if (rating === RECALL_RATINGS.GOOD) {
-    repetitions += 1;
-    if (repetitions === 1) {
-      interval = 1;
-    } else if (repetitions === 2) {
-      interval = 4;
-    } else {
-      interval = Math.max(interval + 1, Math.round(interval * easeFactor));
-    }
-    const qDiff = 5 - sm2Grade;
-    easeFactor = Math.max(1.3, easeFactor + (0.1 - qDiff * (0.08 + qDiff * 0.02)));
-  } else if (rating === RECALL_RATINGS.EASY) {
-    repetitions += 1;
-    if (repetitions === 1) {
-      interval = 4;
-    } else if (repetitions === 2) {
-      interval = 9;
-    } else {
-      interval = Math.max(interval + 2, Math.round(interval * easeFactor * 1.3));
-    }
-    easeFactor = Math.min(3.5, easeFactor + 0.15);
-  }
-  easeFactor = Math.round(easeFactor * 100) / 100;
-  let status = "learning";
-  if (repetitions >= 5 && interval >= 30) {
-    status = "mastered";
-  } else if (repetitions > 0) {
-    status = "review";
-  }
-  const nextDate = new Date(baseDate);
-  nextDate.setDate(nextDate.getDate() + interval);
-  return {
+(() => {
+  // src/core/srs.js
+  var RECALL_RATINGS = {
+    AGAIN: 1,
+    // Complete blackout, needed solution
+    HARD: 2,
+    // Recalled with significant struggle or hints
+    GOOD: 3,
+    // Standard recall with reasonable effort
+    EASY: 4
+    // Immediate, effortless optimal solution
+  };
+  var DEFAULT_LEITNER_STAGES = [1, 3, 7, 14, 30, 60];
+  var DEFAULT_SETTINGS = {
     algorithm: "sm2",
-    repetitions,
-    easeFactor,
-    interval,
-    stage: repetitions,
-    lastReviewedDate: baseDate.toISOString(),
-    nextReviewDate: nextDate.toISOString(),
-    status
+    // 'sm2' | 'leitner'
+    leitnerStages: DEFAULT_LEITNER_STAGES,
+    dailyReminderEnabled: true,
+    dailyReminderHour: 9,
+    // 9:00 AM
+    autoPromptOnSolve: true,
+    theme: "dark",
+    targetDailyReviews: 5
   };
-}
-function calculateLeitnerReview(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
-  const stages = settings && settings.leitnerStages && settings.leitnerStages.length ? settings.leitnerStages : DEFAULT_LEITNER_STAGES;
-  let stage = currentRecord.stage !== void 0 ? currentRecord.stage : -1;
-  let repetitions = currentRecord.repetitions || 0;
-  if (rating === RECALL_RATINGS.AGAIN) {
-    stage = 0;
-    repetitions = 0;
-  } else if (rating === RECALL_RATINGS.HARD) {
-    stage = Math.max(0, stage === -1 ? 0 : stage);
-    repetitions += 1;
-  } else if (rating === RECALL_RATINGS.GOOD) {
-    stage = Math.min(stages.length - 1, stage === -1 ? 0 : stage + 1);
-    repetitions += 1;
-  } else if (rating === RECALL_RATINGS.EASY) {
-    stage = Math.min(stages.length - 1, stage === -1 ? 1 : stage + 2);
-    repetitions += 1;
+  function calculateNextReview(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    const algorithm = settings && settings.algorithm || "sm2";
+    if (algorithm === "leitner") {
+      return calculateLeitnerReview(currentRecord, rating, settings, baseDate);
+    }
+    return calculateSM2Review(currentRecord, rating, settings, baseDate);
   }
-  const interval = stages[stage];
-  const nextDate = new Date(baseDate);
-  nextDate.setDate(nextDate.getDate() + interval);
-  const status = stage >= stages.length - 1 ? "mastered" : stage > 0 ? "review" : "learning";
-  return {
-    algorithm: "leitner",
-    repetitions,
-    easeFactor: currentRecord.easeFactor || 2.5,
-    interval,
-    stage,
-    lastReviewedDate: baseDate.toISOString(),
-    nextReviewDate: nextDate.toISOString(),
-    status
-  };
-}
-function getSchedulePreview(currentRecord = {}, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
-  const previews = {};
-  for (const rating of [RECALL_RATINGS.AGAIN, RECALL_RATINGS.HARD, RECALL_RATINGS.GOOD, RECALL_RATINGS.EASY]) {
-    const result = calculateNextReview(currentRecord, rating, settings, baseDate);
-    previews[rating] = {
-      days: result.interval,
-      date: result.nextReviewDate,
-      label: formatIntervalDays(result.interval)
+  function calculateSM2Review(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    let repetitions = currentRecord.repetitions || 0;
+    let easeFactor = currentRecord.easeFactor || 2.5;
+    let interval = currentRecord.interval || 0;
+    const sm2Grade = rating === 1 ? 2 : rating === 2 ? 3 : rating === 3 ? 4 : 5;
+    if (rating === RECALL_RATINGS.AGAIN) {
+      repetitions = 0;
+      interval = 1;
+      easeFactor = Math.max(1.3, easeFactor - 0.2);
+    } else if (rating === RECALL_RATINGS.HARD) {
+      repetitions += 1;
+      if (repetitions === 1) {
+        interval = 1;
+      } else if (repetitions === 2) {
+        interval = 2;
+      } else {
+        interval = Math.max(interval + 1, Math.round(interval * 1.2));
+      }
+      easeFactor = Math.max(1.3, easeFactor - 0.15);
+    } else if (rating === RECALL_RATINGS.GOOD) {
+      repetitions += 1;
+      if (repetitions === 1) {
+        interval = 1;
+      } else if (repetitions === 2) {
+        interval = 4;
+      } else {
+        interval = Math.max(interval + 1, Math.round(interval * easeFactor));
+      }
+      const qDiff = 5 - sm2Grade;
+      easeFactor = Math.max(1.3, easeFactor + (0.1 - qDiff * (0.08 + qDiff * 0.02)));
+    } else if (rating === RECALL_RATINGS.EASY) {
+      repetitions += 1;
+      if (repetitions === 1) {
+        interval = 4;
+      } else if (repetitions === 2) {
+        interval = 9;
+      } else {
+        interval = Math.max(interval + 2, Math.round(interval * easeFactor * 1.3));
+      }
+      easeFactor = Math.min(3.5, easeFactor + 0.15);
+    }
+    easeFactor = Math.round(easeFactor * 100) / 100;
+    let status = "learning";
+    if (repetitions >= 5 && interval >= 30) {
+      status = "mastered";
+    } else if (repetitions > 0) {
+      status = "review";
+    }
+    const nextDate = new Date(baseDate);
+    nextDate.setDate(nextDate.getDate() + interval);
+    return {
+      algorithm: "sm2",
+      repetitions,
+      easeFactor,
+      interval,
+      stage: repetitions,
+      lastReviewedDate: baseDate.toISOString(),
+      nextReviewDate: nextDate.toISOString(),
+      status
     };
   }
-  return previews;
-}
-function formatIntervalDays(days) {
-  if (days <= 0) return "<1d";
-  if (days === 1) return "1d";
-  if (days < 30) return `${days}d`;
-  const months = Math.round(days / 30 * 10) / 10;
-  return `${months}mo`;
-}
-
-// src/core/dateUtils.js
-function startOfDay(date = /* @__PURE__ */ new Date()) {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-  if (!dueDate) return false;
-  const target = startOfDay(new Date(dueDate));
-  const ref = startOfDay(referenceDate);
-  return target.getTime() <= ref.getTime();
-}
-function getDueCategory(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-  if (!dueDate) return "upcoming";
-  const target = startOfDay(new Date(dueDate)).getTime();
-  const ref = startOfDay(referenceDate).getTime();
-  const oneDayMs = 24 * 60 * 60 * 1e3;
-  const diffDays = Math.round((target - ref) / oneDayMs);
-  if (diffDays < 0) return "overdue";
-  if (diffDays === 0) return "today";
-  if (diffDays === 1) return "tomorrow";
-  return "upcoming";
-}
-function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-  if (!dueDate) return "No schedule";
-  const target = startOfDay(new Date(dueDate)).getTime();
-  const ref = startOfDay(referenceDate).getTime();
-  const oneDayMs = 24 * 60 * 60 * 1e3;
-  const diffDays = Math.round((target - ref) / oneDayMs);
-  if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
-  if (diffDays === -1) return "Yesterday (Overdue)";
-  if (diffDays === 0) return "Due today";
-  if (diffDays === 1) return "Tomorrow";
-  if (diffDays < 7) return `In ${diffDays} days`;
-  if (diffDays < 30) {
-    const weeks = Math.round(diffDays / 7);
-    return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
-  }
-  const months = Math.round(diffDays / 30);
-  return `In ${months} month${months > 1 ? "s" : ""}`;
-}
-function getForecast(problems = [], daysCount = 7, referenceDate = /* @__PURE__ */ new Date()) {
-  const forecast = [];
-  const ref = startOfDay(referenceDate);
-  const oneDayMs = 24 * 60 * 60 * 1e3;
-  for (let i = 0; i < daysCount; i++) {
-    const dayDate = new Date(ref.getTime() + i * oneDayMs);
-    const dayLabel = i === 0 ? "Today" : i === 1 ? "Tomorrow" : dayDate.toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" });
-    forecast.push({
-      dayIndex: i,
-      date: dayDate.toISOString(),
-      label: dayLabel,
-      count: 0,
-      problems: []
-    });
-  }
-  for (const p of problems) {
-    if (!p.nextReviewDate) continue;
-    const target = startOfDay(new Date(p.nextReviewDate)).getTime();
-    const diffDays = Math.round((target - ref.getTime()) / oneDayMs);
-    if (diffDays <= 0) {
-      forecast[0].count++;
-      forecast[0].problems.push(p);
-    } else if (diffDays < daysCount) {
-      forecast[diffDays].count++;
-      forecast[diffDays].problems.push(p);
+  function calculateLeitnerReview(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    const stages = settings && settings.leitnerStages && settings.leitnerStages.length ? settings.leitnerStages : DEFAULT_LEITNER_STAGES;
+    let stage = currentRecord.stage !== void 0 ? currentRecord.stage : -1;
+    let repetitions = currentRecord.repetitions || 0;
+    if (rating === RECALL_RATINGS.AGAIN) {
+      stage = 0;
+      repetitions = 0;
+    } else if (rating === RECALL_RATINGS.HARD) {
+      stage = Math.max(0, stage === -1 ? 0 : stage);
+      repetitions += 1;
+    } else if (rating === RECALL_RATINGS.GOOD) {
+      stage = Math.min(stages.length - 1, stage === -1 ? 0 : stage + 1);
+      repetitions += 1;
+    } else if (rating === RECALL_RATINGS.EASY) {
+      stage = Math.min(stages.length - 1, stage === -1 ? 1 : stage + 2);
+      repetitions += 1;
     }
-  }
-  return forecast;
-}
-function calculateStreak(reviews = [], referenceDate = /* @__PURE__ */ new Date()) {
-  if (!reviews || !reviews.length) return 0;
-  const activeDays = new Set(
-    reviews.map((r) => {
-      const d = new Date(r.date || r.timestamp);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    })
-  );
-  const ref = startOfDay(referenceDate);
-  const oneDayMs = 24 * 60 * 60 * 1e3;
-  const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
-  const yesterdayDate = new Date(ref.getTime() - oneDayMs);
-  const yesterdayStr = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
-  let currentCheck = activeDays.has(todayStr) ? ref : activeDays.has(yesterdayStr) ? yesterdayDate : null;
-  if (!currentCheck) return 0;
-  let streak = 0;
-  while (true) {
-    const checkStr = `${currentCheck.getFullYear()}-${String(currentCheck.getMonth() + 1).padStart(2, "0")}-${String(currentCheck.getDate()).padStart(2, "0")}`;
-    if (activeDays.has(checkStr)) {
-      streak++;
-      currentCheck = new Date(currentCheck.getTime() - oneDayMs);
-    } else {
-      break;
-    }
-  }
-  return streak;
-}
-
-// src/core/storage.js
-var STORAGE_KEYS = {
-  PROBLEMS: "leetrepeat_problems",
-  SETTINGS: "leetrepeat_settings",
-  REVIEWS: "leetrepeat_reviews_history"
-};
-var memoryStore = {
-  [STORAGE_KEYS.PROBLEMS]: {},
-  [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
-  [STORAGE_KEYS.REVIEWS]: []
-};
-function isChromeStorageAvailable() {
-  return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
-}
-async function getFromStorage(key) {
-  if (isChromeStorageAvailable()) {
-    return new Promise((resolve) => {
-      chrome.storage.local.get([key], (result) => {
-        resolve(result[key]);
-      });
-    });
-  }
-  return memoryStore[key];
-}
-async function setToStorage(key, value) {
-  if (isChromeStorageAvailable()) {
-    return new Promise((resolve) => {
-      chrome.storage.local.set({ [key]: value }, () => {
-        resolve();
-      });
-    });
-  }
-  memoryStore[key] = value;
-}
-async function getProblems() {
-  const data = await getFromStorage(STORAGE_KEYS.PROBLEMS);
-  return data || {};
-}
-async function getAllProblemsList() {
-  const problemsMap = await getProblems();
-  return Object.values(problemsMap);
-}
-async function getProblem(slug) {
-  if (!slug) return null;
-  const problems = await getProblems();
-  return problems[slug.toLowerCase()] || null;
-}
-async function saveProblem(problem) {
-  if (!problem || !problem.slug) {
-    throw new Error("Problem must have a valid slug");
-  }
-  const slug = problem.slug.toLowerCase();
-  const problems = await getProblems();
-  const existing = problems[slug] || {};
-  const updated = {
-    ...existing,
-    ...problem,
-    slug,
-    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  problems[slug] = updated;
-  await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
-  notifyBackgroundUpdate();
-  return updated;
-}
-async function getDueProblems(referenceDate = /* @__PURE__ */ new Date()) {
-  const problemsList = await getAllProblemsList();
-  return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
-}
-async function getSettings() {
-  const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
-  return { ...DEFAULT_SETTINGS, ...settings || {} };
-}
-async function saveSettings(newSettings) {
-  const current = await getSettings();
-  const updated = { ...current, ...newSettings };
-  await setToStorage(STORAGE_KEYS.SETTINGS, updated);
-  return updated;
-}
-async function getReviewHistory() {
-  const history = await getFromStorage(STORAGE_KEYS.REVIEWS);
-  return Array.isArray(history) ? history : [];
-}
-async function logReview({
-  slug,
-  rating = RECALL_RATINGS.GOOD,
-  notes = "",
-  submissionMeta = null,
-  problemDetails = null,
-  baseDate = /* @__PURE__ */ new Date()
-}) {
-  if (!slug) throw new Error("Cannot log review without problem slug");
-  const cleanSlug = slug.toLowerCase();
-  const settings = await getSettings();
-  let problem = await getProblem(cleanSlug);
-  if (!problem) {
-    problem = {
-      slug: cleanSlug,
-      frontendId: problemDetails?.frontendId || "?",
-      title: problemDetails?.title || cleanSlug.replace(/-/g, " "),
-      difficulty: problemDetails?.difficulty || "Medium",
-      topicTags: problemDetails?.topicTags || [],
-      url: problemDetails?.url || `https://leetcode.com/problems/${cleanSlug}/`,
-      notes: "",
-      patterns: [],
-      submissions: [],
-      reviews: [],
-      createdAt: baseDate.toISOString()
+    const interval = stages[stage];
+    const nextDate = new Date(baseDate);
+    nextDate.setDate(nextDate.getDate() + interval);
+    const status = stage >= stages.length - 1 ? "mastered" : stage > 0 ? "review" : "learning";
+    return {
+      algorithm: "leitner",
+      repetitions,
+      easeFactor: currentRecord.easeFactor || 2.5,
+      interval,
+      stage,
+      lastReviewedDate: baseDate.toISOString(),
+      nextReviewDate: nextDate.toISOString(),
+      status
     };
-  } else if (problemDetails) {
-    if (problemDetails.title) problem.title = problemDetails.title;
-    if (problemDetails.difficulty) problem.difficulty = problemDetails.difficulty;
-    if (problemDetails.frontendId) problem.frontendId = problemDetails.frontendId;
-    if (problemDetails.topicTags && problemDetails.topicTags.length) problem.topicTags = problemDetails.topicTags;
   }
-  const srsUpdate = calculateNextReview(problem, rating, settings, baseDate);
-  const ratingLabels = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };
-  const reviewEntry = {
-    id: `rev_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-    date: baseDate.toISOString(),
-    rating,
-    ratingLabel: ratingLabels[rating] || "Good",
-    interval: srsUpdate.interval,
-    easeFactor: srsUpdate.easeFactor,
-    notes: notes || ""
-  };
-  if (!Array.isArray(problem.reviews)) problem.reviews = [];
-  problem.reviews.push(reviewEntry);
-  if (notes) {
-    problem.notes = notes;
+  function getSchedulePreview(currentRecord = {}, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    const previews = {};
+    for (const rating of [RECALL_RATINGS.AGAIN, RECALL_RATINGS.HARD, RECALL_RATINGS.GOOD, RECALL_RATINGS.EASY]) {
+      const result = calculateNextReview(currentRecord, rating, settings, baseDate);
+      previews[rating] = {
+        days: result.interval,
+        date: result.nextReviewDate,
+        label: formatIntervalDays(result.interval)
+      };
+    }
+    return previews;
   }
-  if (submissionMeta) {
-    if (!Array.isArray(problem.submissions)) problem.submissions = [];
-    problem.submissions.push({
-      date: baseDate.toISOString(),
-      ...submissionMeta
-    });
+  function formatIntervalDays(days) {
+    if (days <= 0) return "<1d";
+    if (days === 1) return "1d";
+    if (days < 30) return `${days}d`;
+    const months = Math.round(days / 30 * 10) / 10;
+    return `${months}mo`;
   }
-  Object.assign(problem, srsUpdate);
-  await saveProblem(problem);
-  const history = await getReviewHistory();
-  history.push({
-    slug: cleanSlug,
-    date: baseDate.toISOString(),
-    rating
-  });
-  await setToStorage(STORAGE_KEYS.REVIEWS, history);
-  return { problem, reviewEntry, srsUpdate };
-}
-async function getStats(referenceDate = /* @__PURE__ */ new Date()) {
-  const problems = await getAllProblemsList();
-  const reviews = await getReviewHistory();
-  const dueProblems = await getDueProblems(referenceDate);
-  const difficultyCounts = {
-    Easy: 0,
-    Medium: 0,
-    Hard: 0
-  };
-  const statusCounts = {
-    learning: 0,
-    review: 0,
-    mastered: 0
-  };
-  for (const p of problems) {
-    if (p.difficulty && difficultyCounts[p.difficulty] !== void 0) {
-      difficultyCounts[p.difficulty]++;
-    }
-    const status = p.status || "learning";
-    if (statusCounts[status] !== void 0) {
-      statusCounts[status]++;
-    }
+
+  // src/core/dateUtils.js
+  function startOfDay(date = /* @__PURE__ */ new Date()) {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    return d;
   }
-  const streak = calculateStreak(reviews, referenceDate);
-  return {
-    totalProblems: problems.length,
-    dueTodayCount: dueProblems.length,
-    streak,
-    totalReviews: reviews.length,
-    difficultyCounts,
-    statusCounts
+  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return false;
+    const target = startOfDay(new Date(dueDate));
+    const ref = startOfDay(referenceDate);
+    return target.getTime() <= ref.getTime();
+  }
+  function getDueCategory(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return "upcoming";
+    const target = startOfDay(new Date(dueDate)).getTime();
+    const ref = startOfDay(referenceDate).getTime();
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const diffDays = Math.round((target - ref) / oneDayMs);
+    if (diffDays < 0) return "overdue";
+    if (diffDays === 0) return "today";
+    if (diffDays === 1) return "tomorrow";
+    return "upcoming";
+  }
+  function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return "No schedule";
+    const target = startOfDay(new Date(dueDate)).getTime();
+    const ref = startOfDay(referenceDate).getTime();
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const diffDays = Math.round((target - ref) / oneDayMs);
+    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
+    if (diffDays === -1) return "Yesterday (Overdue)";
+    if (diffDays === 0) return "Due today";
+    if (diffDays === 1) return "Tomorrow";
+    if (diffDays < 7) return `In ${diffDays} days`;
+    if (diffDays < 30) {
+      const weeks = Math.round(diffDays / 7);
+      return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
+    }
+    const months = Math.round(diffDays / 30);
+    return `In ${months} month${months > 1 ? "s" : ""}`;
+  }
+  function getForecast(problems = [], daysCount = 7, referenceDate = /* @__PURE__ */ new Date()) {
+    const forecast = [];
+    const ref = startOfDay(referenceDate);
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    for (let i = 0; i < daysCount; i++) {
+      const dayDate = new Date(ref.getTime() + i * oneDayMs);
+      const dayLabel = i === 0 ? "Today" : i === 1 ? "Tomorrow" : dayDate.toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" });
+      forecast.push({
+        dayIndex: i,
+        date: dayDate.toISOString(),
+        label: dayLabel,
+        count: 0,
+        problems: []
+      });
+    }
+    for (const p of problems) {
+      if (!p.nextReviewDate) continue;
+      const target = startOfDay(new Date(p.nextReviewDate)).getTime();
+      const diffDays = Math.round((target - ref.getTime()) / oneDayMs);
+      if (diffDays <= 0) {
+        forecast[0].count++;
+        forecast[0].problems.push(p);
+      } else if (diffDays < daysCount) {
+        forecast[diffDays].count++;
+        forecast[diffDays].problems.push(p);
+      }
+    }
+    return forecast;
+  }
+  function calculateStreak(reviews = [], referenceDate = /* @__PURE__ */ new Date()) {
+    if (!reviews || !reviews.length) return 0;
+    const activeDays = new Set(
+      reviews.map((r) => {
+        const d = new Date(r.date || r.timestamp);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      })
+    );
+    const ref = startOfDay(referenceDate);
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
+    const yesterdayDate = new Date(ref.getTime() - oneDayMs);
+    const yesterdayStr = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
+    let currentCheck = activeDays.has(todayStr) ? ref : activeDays.has(yesterdayStr) ? yesterdayDate : null;
+    if (!currentCheck) return 0;
+    let streak = 0;
+    while (true) {
+      const checkStr = `${currentCheck.getFullYear()}-${String(currentCheck.getMonth() + 1).padStart(2, "0")}-${String(currentCheck.getDate()).padStart(2, "0")}`;
+      if (activeDays.has(checkStr)) {
+        streak++;
+        currentCheck = new Date(currentCheck.getTime() - oneDayMs);
+      } else {
+        break;
+      }
+    }
+    return streak;
+  }
+
+  // src/core/storage.js
+  var STORAGE_KEYS = {
+    PROBLEMS: "leetrepeat_problems",
+    SETTINGS: "leetrepeat_settings",
+    REVIEWS: "leetrepeat_reviews_history"
   };
-}
-async function exportData() {
-  const problems = await getProblems();
-  const settings = await getSettings();
-  const reviews = await getReviewHistory();
-  return JSON.stringify({
-    version: "1.0.0",
-    exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
-    problems,
-    settings,
-    reviews
-  }, null, 2);
-}
-async function importData(jsonString) {
-  try {
-    const data = typeof jsonString === "string" ? JSON.parse(jsonString) : jsonString;
-    if (!data || typeof data !== "object") {
-      throw new Error("Invalid JSON format");
+  var memoryStore = {
+    [STORAGE_KEYS.PROBLEMS]: {},
+    [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
+    [STORAGE_KEYS.REVIEWS]: []
+  };
+  function isChromeStorageAvailable() {
+    return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
+  }
+  async function getFromStorage(key) {
+    if (isChromeStorageAvailable()) {
+      return new Promise((resolve) => {
+        chrome.storage.local.get([key], (result) => {
+          resolve(result[key]);
+        });
+      });
     }
-    if (data.problems && typeof data.problems === "object") {
-      await setToStorage(STORAGE_KEYS.PROBLEMS, data.problems);
+    return memoryStore[key];
+  }
+  async function setToStorage(key, value) {
+    if (isChromeStorageAvailable()) {
+      return new Promise((resolve) => {
+        chrome.storage.local.set({ [key]: value }, () => {
+          resolve();
+        });
+      });
     }
-    if (data.settings && typeof data.settings === "object") {
-      await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS, ...data.settings });
+    memoryStore[key] = value;
+  }
+  async function getProblems() {
+    const data = await getFromStorage(STORAGE_KEYS.PROBLEMS);
+    return data || {};
+  }
+  async function getAllProblemsList() {
+    const problemsMap = await getProblems();
+    return Object.values(problemsMap);
+  }
+  async function getProblem(slug) {
+    if (!slug) return null;
+    const problems = await getProblems();
+    return problems[slug.toLowerCase()] || null;
+  }
+  async function saveProblem(problem) {
+    if (!problem || !problem.slug) {
+      throw new Error("Problem must have a valid slug");
     }
-    if (data.reviews && Array.isArray(data.reviews)) {
-      await setToStorage(STORAGE_KEYS.REVIEWS, data.reviews);
-    }
+    const slug = problem.slug.toLowerCase();
+    const problems = await getProblems();
+    const existing = problems[slug] || {};
+    const updated = {
+      ...existing,
+      ...problem,
+      slug,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    problems[slug] = updated;
+    await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
     notifyBackgroundUpdate();
-    return true;
-  } catch (error) {
-    console.error("[LeetRecall] Failed to import data:", error);
-    throw error;
+    return updated;
   }
-}
-async function clearAllData() {
-  await setToStorage(STORAGE_KEYS.PROBLEMS, {});
-  await setToStorage(STORAGE_KEYS.REVIEWS, []);
-  await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
-  notifyBackgroundUpdate();
-}
-function notifyBackgroundUpdate() {
-  if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-    try {
-      chrome.runtime.sendMessage({ action: "UPDATE_BADGE" }, () => {
-        if (chrome.runtime.lastError) {
-        }
+  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date()) {
+    const problemsList = await getAllProblemsList();
+    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+  }
+  async function getSettings() {
+    const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
+    return { ...DEFAULT_SETTINGS, ...settings || {} };
+  }
+  async function saveSettings(newSettings) {
+    const current = await getSettings();
+    const updated = { ...current, ...newSettings };
+    await setToStorage(STORAGE_KEYS.SETTINGS, updated);
+    return updated;
+  }
+  async function getReviewHistory() {
+    const history = await getFromStorage(STORAGE_KEYS.REVIEWS);
+    return Array.isArray(history) ? history : [];
+  }
+  async function logReview({
+    slug,
+    rating = RECALL_RATINGS.GOOD,
+    notes = "",
+    submissionMeta = null,
+    problemDetails = null,
+    baseDate = /* @__PURE__ */ new Date()
+  }) {
+    if (!slug) throw new Error("Cannot log review without problem slug");
+    const cleanSlug = slug.toLowerCase();
+    const settings = await getSettings();
+    let problem = await getProblem(cleanSlug);
+    if (!problem) {
+      problem = {
+        slug: cleanSlug,
+        frontendId: problemDetails?.frontendId || "?",
+        title: problemDetails?.title || cleanSlug.replace(/-/g, " "),
+        difficulty: problemDetails?.difficulty || "Medium",
+        topicTags: problemDetails?.topicTags || [],
+        url: problemDetails?.url || `https://leetcode.com/problems/${cleanSlug}/`,
+        notes: "",
+        patterns: [],
+        submissions: [],
+        reviews: [],
+        createdAt: baseDate.toISOString()
+      };
+    } else if (problemDetails) {
+      if (problemDetails.title) problem.title = problemDetails.title;
+      if (problemDetails.difficulty) problem.difficulty = problemDetails.difficulty;
+      if (problemDetails.frontendId) problem.frontendId = problemDetails.frontendId;
+      if (problemDetails.topicTags && problemDetails.topicTags.length) problem.topicTags = problemDetails.topicTags;
+    }
+    const srsUpdate = calculateNextReview(problem, rating, settings, baseDate);
+    const ratingLabels = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };
+    const reviewEntry = {
+      id: `rev_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      date: baseDate.toISOString(),
+      rating,
+      ratingLabel: ratingLabels[rating] || "Good",
+      interval: srsUpdate.interval,
+      easeFactor: srsUpdate.easeFactor,
+      notes: notes || ""
+    };
+    if (!Array.isArray(problem.reviews)) problem.reviews = [];
+    problem.reviews.push(reviewEntry);
+    if (notes) {
+      problem.notes = notes;
+    }
+    if (submissionMeta) {
+      if (!Array.isArray(problem.submissions)) problem.submissions = [];
+      problem.submissions.push({
+        date: baseDate.toISOString(),
+        ...submissionMeta
       });
-    } catch {
+    }
+    Object.assign(problem, srsUpdate);
+    await saveProblem(problem);
+    const history = await getReviewHistory();
+    history.push({
+      slug: cleanSlug,
+      date: baseDate.toISOString(),
+      rating
+    });
+    await setToStorage(STORAGE_KEYS.REVIEWS, history);
+    return { problem, reviewEntry, srsUpdate };
+  }
+  async function getStats(referenceDate = /* @__PURE__ */ new Date()) {
+    const problems = await getAllProblemsList();
+    const reviews = await getReviewHistory();
+    const dueProblems = await getDueProblems(referenceDate);
+    const difficultyCounts = {
+      Easy: 0,
+      Medium: 0,
+      Hard: 0
+    };
+    const statusCounts = {
+      learning: 0,
+      review: 0,
+      mastered: 0
+    };
+    for (const p of problems) {
+      if (p.difficulty && difficultyCounts[p.difficulty] !== void 0) {
+        difficultyCounts[p.difficulty]++;
+      }
+      const status = p.status || "learning";
+      if (statusCounts[status] !== void 0) {
+        statusCounts[status]++;
+      }
+    }
+    const streak = calculateStreak(reviews, referenceDate);
+    return {
+      totalProblems: problems.length,
+      dueTodayCount: dueProblems.length,
+      streak,
+      totalReviews: reviews.length,
+      difficultyCounts,
+      statusCounts
+    };
+  }
+  async function exportData() {
+    const problems = await getProblems();
+    const settings = await getSettings();
+    const reviews = await getReviewHistory();
+    return JSON.stringify({
+      version: "1.0.0",
+      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      problems,
+      settings,
+      reviews
+    }, null, 2);
+  }
+  async function importData(jsonString) {
+    try {
+      const data = typeof jsonString === "string" ? JSON.parse(jsonString) : jsonString;
+      if (!data || typeof data !== "object") {
+        throw new Error("Invalid JSON format");
+      }
+      if (data.problems && typeof data.problems === "object") {
+        await setToStorage(STORAGE_KEYS.PROBLEMS, data.problems);
+      }
+      if (data.settings && typeof data.settings === "object") {
+        await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS, ...data.settings });
+      }
+      if (data.reviews && Array.isArray(data.reviews)) {
+        await setToStorage(STORAGE_KEYS.REVIEWS, data.reviews);
+      }
+      notifyBackgroundUpdate();
+      return true;
+    } catch (error) {
+      console.error("[LeetRecall] Failed to import data:", error);
+      throw error;
     }
   }
-}
+  async function clearAllData() {
+    await setToStorage(STORAGE_KEYS.PROBLEMS, {});
+    await setToStorage(STORAGE_KEYS.REVIEWS, []);
+    await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
+    notifyBackgroundUpdate();
+  }
+  function notifyBackgroundUpdate() {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+      try {
+        chrome.runtime.sendMessage({ action: "UPDATE_BADGE" }, () => {
+          if (chrome.runtime.lastError) {
+          }
+        });
+      } catch {
+      }
+    }
+  }
 
-// src/core/leetcode.js
-var LEETCODE_GRAPHQL_ENDPOINT = "https://leetcode.com/graphql/";
-var QUESTION_DETAIL_QUERY = `
+  // src/core/leetcode.js
+  var LEETCODE_GRAPHQL_ENDPOINT = "https://leetcode.com/graphql/";
+  var QUESTION_DETAIL_QUERY = `
 query getQuestionDetail($titleSlug: String!) {
   question(titleSlug: $titleSlug) {
     questionId
@@ -490,139 +491,139 @@ query getQuestionDetail($titleSlug: String!) {
   }
 }
 `;
-function parseSlugFromUrl(input) {
-  if (!input) return "";
-  const trimmed = input.trim();
-  const match = trimmed.match(/problems\/([a-zA-Z0-9-]+)/);
-  if (match && match[1]) {
-    return match[1].toLowerCase();
-  }
-  return trimmed.replace(/^https?:\/\/[^/]+\//, "").replace(/^\/?problems\/?/, "").replace(/\/.*$/, "").toLowerCase();
-}
-async function fetchProblemDetails(slug) {
-  const cleanSlug = parseSlugFromUrl(slug);
-  if (!cleanSlug) {
-    throw new Error("Invalid problem slug");
-  }
-  try {
-    const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-      },
-      body: JSON.stringify({
-        query: QUESTION_DETAIL_QUERY,
-        variables: { titleSlug: cleanSlug }
-      })
-    });
-    if (!response.ok) {
-      throw new Error(`GraphQL request failed with HTTP ${response.status}`);
+  function parseSlugFromUrl(input) {
+    if (!input) return "";
+    const trimmed = input.trim();
+    const match = trimmed.match(/problems\/([a-zA-Z0-9-]+)/);
+    if (match && match[1]) {
+      return match[1].toLowerCase();
     }
-    const json = await response.json();
-    const q = json?.data?.question;
-    if (!q || !q.title) {
-      throw new Error(`Problem not found for slug: ${cleanSlug}`);
-    }
-    return {
-      slug: q.titleSlug,
-      frontendId: q.questionFrontendId || q.questionId,
-      title: q.title,
-      difficulty: q.difficulty || "Medium",
-      topicTags: Array.isArray(q.topicTags) ? q.topicTags.map((t) => t.name) : [],
-      url: `https://leetcode.com/problems/${q.titleSlug}/`
-    };
-  } catch (error) {
-    console.warn(`[LeetRecall] Failed to fetch GraphQL details for "${cleanSlug}":`, error);
-    const fallbackTitle = cleanSlug.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
-    return {
-      slug: cleanSlug,
-      frontendId: "?",
-      title: fallbackTitle,
-      difficulty: "Medium",
-      topicTags: [],
-      url: `https://leetcode.com/problems/${cleanSlug}/`
-    };
+    return trimmed.replace(/^https?:\/\/[^/]+\//, "").replace(/^\/?problems\/?/, "").replace(/\/.*$/, "").toLowerCase();
   }
-}
+  async function fetchProblemDetails(slug) {
+    const cleanSlug = parseSlugFromUrl(slug);
+    if (!cleanSlug) {
+      throw new Error("Invalid problem slug");
+    }
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          query: QUESTION_DETAIL_QUERY,
+          variables: { titleSlug: cleanSlug }
+        })
+      });
+      if (!response.ok) {
+        throw new Error(`GraphQL request failed with HTTP ${response.status}`);
+      }
+      const json = await response.json();
+      const q = json?.data?.question;
+      if (!q || !q.title) {
+        throw new Error(`Problem not found for slug: ${cleanSlug}`);
+      }
+      return {
+        slug: q.titleSlug,
+        frontendId: q.questionFrontendId || q.questionId,
+        title: q.title,
+        difficulty: q.difficulty || "Medium",
+        topicTags: Array.isArray(q.topicTags) ? q.topicTags.map((t) => t.name) : [],
+        url: `https://leetcode.com/problems/${q.titleSlug}/`
+      };
+    } catch (error) {
+      console.warn(`[LeetRecall] Failed to fetch GraphQL details for "${cleanSlug}":`, error);
+      const fallbackTitle = cleanSlug.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+      return {
+        slug: cleanSlug,
+        frontendId: "?",
+        title: fallbackTitle,
+        difficulty: "Medium",
+        topicTags: [],
+        url: `https://leetcode.com/problems/${cleanSlug}/`
+      };
+    }
+  }
 
-// src/popup/popup.js
-var currentSettings = null;
-var allProblemsCache = [];
-var currentFilter = "all";
-var currentSearch = "";
-document.addEventListener("DOMContentLoaded", async () => {
-  currentSettings = await getSettings();
-  initPixelTabs();
-  initNewQuestForm();
-  initArchiveControls();
-  initConfigTab();
-  await refreshHudAndViews();
-});
-function initPixelTabs() {
-  const tabs = document.querySelectorAll(".pixel-tab");
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      tabs.forEach((t) => t.classList.remove("active"));
-      document.querySelectorAll(".pixel-tab-panel").forEach((p) => p.classList.remove("active"));
-      tab.classList.add("active");
-      const targetId = tab.getAttribute("data-tab");
-      const targetPanel = document.getElementById(targetId);
-      if (targetPanel) targetPanel.classList.add("active");
-      if (targetId === "tab-all") renderArchiveList();
-      if (targetId === "tab-stats") renderStatsView();
-      if (targetId === "tab-due") renderDueQuests();
+  // src/popup/popup.js
+  var currentSettings = null;
+  var allProblemsCache = [];
+  var currentFilter = "all";
+  var currentSearch = "";
+  document.addEventListener("DOMContentLoaded", async () => {
+    currentSettings = await getSettings();
+    initPixelTabs();
+    initNewQuestForm();
+    initArchiveControls();
+    initConfigTab();
+    await refreshHudAndViews();
+  });
+  function initPixelTabs() {
+    const tabs = document.querySelectorAll(".pixel-tab");
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((t) => t.classList.remove("active"));
+        document.querySelectorAll(".pixel-tab-panel").forEach((p) => p.classList.remove("active"));
+        tab.classList.add("active");
+        const targetId = tab.getAttribute("data-tab");
+        const targetPanel = document.getElementById(targetId);
+        if (targetPanel) targetPanel.classList.add("active");
+        if (targetId === "tab-all") renderArchiveList();
+        if (targetId === "tab-stats") renderStatsView();
+        if (targetId === "tab-due") renderDueQuests();
+      });
     });
-  });
-  document.getElementById("btn-browse-all")?.addEventListener("click", () => {
-    document.querySelector('.pixel-tab[data-tab="tab-all"]')?.click();
-  });
-}
-async function refreshHudAndViews() {
-  const stats = await getStats();
-  const dueCountEl = document.getElementById("hud-due-count");
-  const streakEl = document.getElementById("hud-streak");
-  const tabPillEl = document.getElementById("tab-pill-count");
-  const dueBadge = document.getElementById("hud-due-badge");
-  if (dueCountEl) dueCountEl.textContent = stats.dueTodayCount;
-  if (streakEl) streakEl.textContent = stats.streak;
-  if (tabPillEl) tabPillEl.textContent = stats.dueTodayCount;
-  if (dueBadge) {
-    if (stats.dueTodayCount > 0) dueBadge.classList.add("has-due");
-    else dueBadge.classList.remove("has-due");
+    document.getElementById("btn-browse-all")?.addEventListener("click", () => {
+      document.querySelector('.pixel-tab[data-tab="tab-all"]')?.click();
+    });
   }
-  const targetDaily = currentSettings?.targetDailyReviews || 5;
-  const completedToday = Math.max(0, (stats.totalReviews || 0) % targetDaily);
-  const expPercent = Math.min(100, Math.round(completedToday / targetDaily * 100));
-  const expFill = document.getElementById("hud-exp-fill");
-  const expRatio = document.getElementById("hud-exp-ratio");
-  if (expFill) expFill.style.width = `${expPercent}%`;
-  if (expRatio) expRatio.textContent = `${completedToday}/${targetDaily}`;
-  await renderDueQuests();
-}
-async function renderDueQuests() {
-  const container = document.getElementById("due-quest-list");
-  const emptyBox = document.getElementById("due-empty-box");
-  if (!container || !emptyBox) return;
-  const dueProblems = await getDueProblems();
-  if (dueProblems.length === 0) {
+  async function refreshHudAndViews() {
+    const stats = await getStats();
+    const dueCountEl = document.getElementById("hud-due-count");
+    const streakEl = document.getElementById("hud-streak");
+    const tabPillEl = document.getElementById("tab-pill-count");
+    const dueBadge = document.getElementById("hud-due-badge");
+    if (dueCountEl) dueCountEl.textContent = stats.dueTodayCount;
+    if (streakEl) streakEl.textContent = stats.streak;
+    if (tabPillEl) tabPillEl.textContent = stats.dueTodayCount;
+    if (dueBadge) {
+      if (stats.dueTodayCount > 0) dueBadge.classList.add("has-due");
+      else dueBadge.classList.remove("has-due");
+    }
+    const targetDaily = currentSettings?.targetDailyReviews || 5;
+    const completedToday = Math.max(0, (stats.totalReviews || 0) % targetDaily);
+    const expPercent = Math.min(100, Math.round(completedToday / targetDaily * 100));
+    const expFill = document.getElementById("hud-exp-fill");
+    const expRatio = document.getElementById("hud-exp-ratio");
+    if (expFill) expFill.style.width = `${expPercent}%`;
+    if (expRatio) expRatio.textContent = `${completedToday}/${targetDaily}`;
+    await renderDueQuests();
+  }
+  async function renderDueQuests() {
+    const container = document.getElementById("due-quest-list");
+    const emptyBox = document.getElementById("due-empty-box");
+    if (!container || !emptyBox) return;
+    const dueProblems = await getDueProblems();
+    if (dueProblems.length === 0) {
+      container.innerHTML = "";
+      emptyBox.style.display = "block";
+      return;
+    }
+    emptyBox.style.display = "none";
     container.innerHTML = "";
-    emptyBox.style.display = "block";
-    return;
-  }
-  emptyBox.style.display = "none";
-  container.innerHTML = "";
-  for (const p of dueProblems) {
-    const card = document.createElement("div");
-    card.className = "quest-card";
-    card.id = `quest-${p.slug}`;
-    const diff = p.difficulty || "Medium";
-    const diffClass = diff.toLowerCase();
-    const monsterName = diff === "Easy" ? "SLIME" : diff === "Hard" ? "DRAGON" : "GOBLIN";
-    const dueCategory = getDueCategory(p.nextReviewDate);
-    const dueText = formatRelative(p.nextReviewDate);
-    const previews = getSchedulePreview(p, currentSettings);
-    card.innerHTML = `
+    for (const p of dueProblems) {
+      const card = document.createElement("div");
+      card.className = "quest-card";
+      card.id = `quest-${p.slug}`;
+      const diff = p.difficulty || "Medium";
+      const diffClass = diff.toLowerCase();
+      const monsterName = diff === "Easy" ? "SLIME" : diff === "Hard" ? "DRAGON" : "GOBLIN";
+      const dueCategory = getDueCategory(p.nextReviewDate);
+      const dueText = formatRelative(p.nextReviewDate);
+      const previews = getSchedulePreview(p, currentSettings);
+      card.innerHTML = `
       <div class="quest-card-top">
         <a class="quest-title-link" href="${p.url || `https://leetcode.com/problems/${p.slug}/`}" target="_blank">
           ${p.frontendId !== "?" ? `#${p.frontendId} ` : ""}${escapeHtml(p.title)} \u2197
@@ -656,55 +657,55 @@ async function renderDueQuests() {
         </button>
       </div>
     `;
-    card.querySelectorAll(".px-rate-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const rating = parseInt(btn.getAttribute("data-rating") || "3", 10);
-        card.classList.add("solved-anim");
-        await logReview({ slug: p.slug, rating });
-        setTimeout(async () => {
-          await refreshHudAndViews();
-        }, 180);
+      card.querySelectorAll(".px-rate-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const rating = parseInt(btn.getAttribute("data-rating") || "3", 10);
+          card.classList.add("solved-anim");
+          await logReview({ slug: p.slug, rating });
+          setTimeout(async () => {
+            await refreshHudAndViews();
+          }, 180);
+        });
       });
+      container.appendChild(card);
+    }
+  }
+  async function renderArchiveList() {
+    const container = document.getElementById("all-quest-list");
+    const emptyBox = document.getElementById("all-empty-box");
+    if (!container || !emptyBox) return;
+    allProblemsCache = await getAllProblemsList();
+    const filtered = allProblemsCache.filter((p) => {
+      if (currentSearch) {
+        const q = currentSearch.toLowerCase();
+        const matchTitle = (p.title || "").toLowerCase().includes(q);
+        const matchId = String(p.frontendId || "").includes(q);
+        const matchTags = (p.topicTags || []).some((t) => t.toLowerCase().includes(q));
+        if (!matchTitle && !matchId && !matchTags) return false;
+      }
+      if (currentFilter === "all") return true;
+      if (currentFilter === "due") return getDueCategory(p.nextReviewDate) === "today" || getDueCategory(p.nextReviewDate) === "overdue";
+      if (currentFilter === "mastered") return p.status === "mastered";
+      if (currentFilter === "Easy" || currentFilter === "Medium" || currentFilter === "Hard") {
+        return p.difficulty === currentFilter;
+      }
+      return true;
     });
-    container.appendChild(card);
-  }
-}
-async function renderArchiveList() {
-  const container = document.getElementById("all-quest-list");
-  const emptyBox = document.getElementById("all-empty-box");
-  if (!container || !emptyBox) return;
-  allProblemsCache = await getAllProblemsList();
-  const filtered = allProblemsCache.filter((p) => {
-    if (currentSearch) {
-      const q = currentSearch.toLowerCase();
-      const matchTitle = (p.title || "").toLowerCase().includes(q);
-      const matchId = String(p.frontendId || "").includes(q);
-      const matchTags = (p.topicTags || []).some((t) => t.toLowerCase().includes(q));
-      if (!matchTitle && !matchId && !matchTags) return false;
+    if (filtered.length === 0) {
+      container.innerHTML = "";
+      emptyBox.style.display = "block";
+      return;
     }
-    if (currentFilter === "all") return true;
-    if (currentFilter === "due") return getDueCategory(p.nextReviewDate) === "today" || getDueCategory(p.nextReviewDate) === "overdue";
-    if (currentFilter === "mastered") return p.status === "mastered";
-    if (currentFilter === "Easy" || currentFilter === "Medium" || currentFilter === "Hard") {
-      return p.difficulty === currentFilter;
-    }
-    return true;
-  });
-  if (filtered.length === 0) {
+    emptyBox.style.display = "none";
     container.innerHTML = "";
-    emptyBox.style.display = "block";
-    return;
-  }
-  emptyBox.style.display = "none";
-  container.innerHTML = "";
-  for (const p of filtered) {
-    const row = document.createElement("div");
-    row.className = "archive-row";
-    const diff = p.difficulty || "Medium";
-    const diffClass = diff.toLowerCase();
-    const dueCategory = getDueCategory(p.nextReviewDate);
-    const dueText = formatRelative(p.nextReviewDate);
-    row.innerHTML = `
+    for (const p of filtered) {
+      const row = document.createElement("div");
+      row.className = "archive-row";
+      const diff = p.difficulty || "Medium";
+      const diffClass = diff.toLowerCase();
+      const dueCategory = getDueCategory(p.nextReviewDate);
+      const dueText = formatRelative(p.nextReviewDate);
+      row.innerHTML = `
       <div class="archive-row-top">
         <a class="quest-title-link" href="${p.url || `https://leetcode.com/problems/${p.slug}/`}" target="_blank">
           ${p.frontendId !== "?" ? `#${p.frontendId} ` : ""}${escapeHtml(p.title)} \u2197
@@ -717,216 +718,217 @@ async function renderArchiveList() {
       </div>
       ${p.notes ? `<div style="font-size:12px;color:#a9b1d6;font-style:italic;">&gt; ${escapeHtml(p.notes)}</div>` : ""}
     `;
-    container.appendChild(row);
+      container.appendChild(row);
+    }
   }
-}
-function initArchiveControls() {
-  const searchInput = document.getElementById("all-search-input");
-  searchInput?.addEventListener("input", (e) => {
-    currentSearch = /** @type {HTMLInputElement} */
-    e.target.value.trim();
-    renderArchiveList();
-  });
-  const filterBtns = document.querySelectorAll(".pixel-filter-btn");
-  filterBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      filterBtns.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      currentFilter = btn.getAttribute("data-filter") || "all";
+  function initArchiveControls() {
+    const searchInput = document.getElementById("all-search-input");
+    searchInput?.addEventListener("input", (e) => {
+      currentSearch = /** @type {HTMLInputElement} */
+      e.target.value.trim();
       renderArchiveList();
     });
-  });
-}
-function initNewQuestForm() {
-  const form = document.getElementById("new-quest-form");
-  const slugInput = (
-    /** @type {HTMLInputElement} */
-    document.getElementById("add-slug-input")
-  );
-  const scanBtn = document.getElementById("btn-fetch-meta");
-  const previewBox = document.getElementById("preview-box");
-  const prevTitle = document.getElementById("prev-title");
-  const prevDiff = document.getElementById("prev-diff");
-  const prevTags = document.getElementById("prev-tags");
-  let fetchedMeta = null;
-  async function handleScan() {
-    const val = slugInput?.value.trim();
-    if (!val) return;
-    const cleanSlug = parseSlugFromUrl(val);
-    scanBtn.textContent = "...";
-    try {
-      fetchedMeta = await fetchProblemDetails(cleanSlug);
-      if (previewBox && prevTitle && prevDiff && prevTags) {
-        previewBox.style.display = "block";
-        prevTitle.textContent = `${fetchedMeta.frontendId !== "?" ? `#${fetchedMeta.frontendId} ` : ""}${fetchedMeta.title}`;
-        prevDiff.textContent = fetchedMeta.difficulty.toUpperCase();
-        prevDiff.className = `pixel-badge ${fetchedMeta.difficulty.toLowerCase()}`;
-        prevTags.innerHTML = (fetchedMeta.topicTags || []).map((t) => `<span class="pixel-tag-pill">${escapeHtml(t)}</span>`).join("");
-      }
-    } catch {
-      alert(`Could not scan LeetCode details for "${cleanSlug}". You can still enroll it.`);
-    } finally {
-      scanBtn.textContent = "SCAN";
-    }
+    const filterBtns = document.querySelectorAll(".pixel-filter-btn");
+    filterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        filterBtns.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.getAttribute("data-filter") || "all";
+        renderArchiveList();
+      });
+    });
   }
-  scanBtn?.addEventListener("click", handleScan);
-  slugInput?.addEventListener("blur", () => {
-    if (!fetchedMeta && slugInput.value.trim()) handleScan();
-  });
-  form?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const val = slugInput?.value.trim();
-    if (!val) return;
-    const cleanSlug = parseSlugFromUrl(val);
-    const radio = (
+  function initNewQuestForm() {
+    const form = document.getElementById("new-quest-form");
+    const slugInput = (
       /** @type {HTMLInputElement} */
-      form.querySelector('input[name="initial-rating"]:checked')
+      document.getElementById("add-slug-input")
     );
-    const rating = radio ? parseInt(radio.value, 10) : RECALL_RATINGS.GOOD;
-    const notes = (
-      /** @type {HTMLTextAreaElement} */
-      document.getElementById("add-notes-input")?.value.trim() || ""
-    );
-    if (!fetchedMeta) {
+    const scanBtn = document.getElementById("btn-fetch-meta");
+    const previewBox = document.getElementById("preview-box");
+    const prevTitle = document.getElementById("prev-title");
+    const prevDiff = document.getElementById("prev-diff");
+    const prevTags = document.getElementById("prev-tags");
+    let fetchedMeta = null;
+    async function handleScan() {
+      const val = slugInput?.value.trim();
+      if (!val) return;
+      const cleanSlug = parseSlugFromUrl(val);
+      scanBtn.textContent = "...";
       try {
         fetchedMeta = await fetchProblemDetails(cleanSlug);
+        if (previewBox && prevTitle && prevDiff && prevTags) {
+          previewBox.style.display = "block";
+          prevTitle.textContent = `${fetchedMeta.frontendId !== "?" ? `#${fetchedMeta.frontendId} ` : ""}${fetchedMeta.title}`;
+          prevDiff.textContent = fetchedMeta.difficulty.toUpperCase();
+          prevDiff.className = `pixel-badge ${fetchedMeta.difficulty.toLowerCase()}`;
+          prevTags.innerHTML = (fetchedMeta.topicTags || []).map((t) => `<span class="pixel-tag-pill">${escapeHtml(t)}</span>`).join("");
+        }
       } catch {
-        fetchedMeta = { slug: cleanSlug, title: cleanSlug, difficulty: "Medium" };
+        alert(`Could not scan LeetCode details for "${cleanSlug}". You can still enroll it.`);
+      } finally {
+        scanBtn.textContent = "SCAN";
       }
     }
-    await logReview({
-      slug: cleanSlug,
-      rating,
-      notes,
-      problemDetails: fetchedMeta
+    scanBtn?.addEventListener("click", handleScan);
+    slugInput?.addEventListener("blur", () => {
+      if (!fetchedMeta && slugInput.value.trim()) handleScan();
     });
-    form.reset();
-    fetchedMeta = null;
-    if (previewBox) previewBox.style.display = "none";
-    document.querySelector('.pixel-tab[data-tab="tab-due"]')?.click();
-    await refreshHudAndViews();
-  });
-}
-async function renderStatsView() {
-  const problems = await getAllProblemsList();
-  const stats = await getStats();
-  const forecast = getForecast(problems, 7);
-  const container = document.getElementById("stats-forecast-bars");
-  if (container) {
-    container.innerHTML = "";
-    const maxCount = Math.max(1, ...forecast.map((f) => f.count));
-    for (const f of forecast) {
-      const col = document.createElement("div");
-      col.className = `forecast-day-col ${f.dayIndex === 0 ? "today" : ""}`;
-      const fillPct = Math.round(f.count / maxCount * 100);
-      col.innerHTML = `
+    form?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const val = slugInput?.value.trim();
+      if (!val) return;
+      const cleanSlug = parseSlugFromUrl(val);
+      const radio = (
+        /** @type {HTMLInputElement} */
+        form.querySelector('input[name="initial-rating"]:checked')
+      );
+      const rating = radio ? parseInt(radio.value, 10) : RECALL_RATINGS.GOOD;
+      const notes = (
+        /** @type {HTMLTextAreaElement} */
+        document.getElementById("add-notes-input")?.value.trim() || ""
+      );
+      if (!fetchedMeta) {
+        try {
+          fetchedMeta = await fetchProblemDetails(cleanSlug);
+        } catch {
+          fetchedMeta = { slug: cleanSlug, title: cleanSlug, difficulty: "Medium" };
+        }
+      }
+      await logReview({
+        slug: cleanSlug,
+        rating,
+        notes,
+        problemDetails: fetchedMeta
+      });
+      form.reset();
+      fetchedMeta = null;
+      if (previewBox) previewBox.style.display = "none";
+      document.querySelector('.pixel-tab[data-tab="tab-due"]')?.click();
+      await refreshHudAndViews();
+    });
+  }
+  async function renderStatsView() {
+    const problems = await getAllProblemsList();
+    const stats = await getStats();
+    const forecast = getForecast(problems, 7);
+    const container = document.getElementById("stats-forecast-bars");
+    if (container) {
+      container.innerHTML = "";
+      const maxCount = Math.max(1, ...forecast.map((f) => f.count));
+      for (const f of forecast) {
+        const col = document.createElement("div");
+        col.className = `forecast-day-col ${f.dayIndex === 0 ? "today" : ""}`;
+        const fillPct = Math.round(f.count / maxCount * 100);
+        col.innerHTML = `
         <span class="forecast-val">${f.count}</span>
         <div class="forecast-track">
           <div class="forecast-bar" style="height: ${fillPct}%;"></div>
         </div>
         <span class="forecast-lbl">${f.dayIndex === 0 ? "TODAY" : f.label.slice(0, 3).toUpperCase()}</span>
       `;
-      container.appendChild(col);
+        container.appendChild(col);
+      }
     }
+    const total = stats.totalProblems || 1;
+    const easyPct = Math.round((stats.difficultyCounts.Easy || 0) / total * 100);
+    const medPct = Math.round((stats.difficultyCounts.Medium || 0) / total * 100);
+    const hardPct = Math.round((stats.difficultyCounts.Hard || 0) / total * 100);
+    document.getElementById("stat-bar-easy").style.width = `${easyPct}%`;
+    document.getElementById("stat-count-easy").textContent = stats.difficultyCounts.Easy || 0;
+    document.getElementById("stat-bar-medium").style.width = `${medPct}%`;
+    document.getElementById("stat-count-medium").textContent = stats.difficultyCounts.Medium || 0;
+    document.getElementById("stat-bar-hard").style.width = `${hardPct}%`;
+    document.getElementById("stat-count-hard").textContent = stats.difficultyCounts.Hard || 0;
+    document.getElementById("stat-total-solved").textContent = stats.totalProblems;
+    document.getElementById("stat-total-reviews").textContent = stats.totalReviews;
+    document.getElementById("stat-mastered").textContent = stats.statusCounts.mastered || 0;
+    document.getElementById("stat-streak-box").textContent = `${stats.streak} DAYS`;
   }
-  const total = stats.totalProblems || 1;
-  const easyPct = Math.round((stats.difficultyCounts.Easy || 0) / total * 100);
-  const medPct = Math.round((stats.difficultyCounts.Medium || 0) / total * 100);
-  const hardPct = Math.round((stats.difficultyCounts.Hard || 0) / total * 100);
-  document.getElementById("stat-bar-easy").style.width = `${easyPct}%`;
-  document.getElementById("stat-count-easy").textContent = stats.difficultyCounts.Easy || 0;
-  document.getElementById("stat-bar-medium").style.width = `${medPct}%`;
-  document.getElementById("stat-count-medium").textContent = stats.difficultyCounts.Medium || 0;
-  document.getElementById("stat-bar-hard").style.width = `${hardPct}%`;
-  document.getElementById("stat-count-hard").textContent = stats.difficultyCounts.Hard || 0;
-  document.getElementById("stat-total-solved").textContent = stats.totalProblems;
-  document.getElementById("stat-total-reviews").textContent = stats.totalReviews;
-  document.getElementById("stat-mastered").textContent = stats.statusCounts.mastered || 0;
-  document.getElementById("stat-streak-box").textContent = `${stats.streak} DAYS`;
-}
-function initConfigTab() {
-  const algoSelect = (
-    /** @type {HTMLSelectElement} */
-    document.getElementById("cfg-algorithm")
-  );
-  const stagesGroup = document.getElementById("cfg-leitner-group");
-  const stagesInput = (
-    /** @type {HTMLInputElement} */
-    document.getElementById("cfg-stages")
-  );
-  const autoPromptCheck = (
-    /** @type {HTMLInputElement} */
-    document.getElementById("cfg-autoprompt")
-  );
-  const reminderCheck = (
-    /** @type {HTMLInputElement} */
-    document.getElementById("cfg-reminders")
-  );
-  const saveBtn = document.getElementById("cfg-btn-save");
-  function updateStagesVisibility() {
-    if (stagesGroup) {
-      stagesGroup.style.display = algoSelect.value === "leitner" ? "block" : "none";
+  function initConfigTab() {
+    const algoSelect = (
+      /** @type {HTMLSelectElement} */
+      document.getElementById("cfg-algorithm")
+    );
+    const stagesGroup = document.getElementById("cfg-leitner-group");
+    const stagesInput = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-stages")
+    );
+    const autoPromptCheck = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-autoprompt")
+    );
+    const reminderCheck = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-reminders")
+    );
+    const saveBtn = document.getElementById("cfg-btn-save");
+    function updateStagesVisibility() {
+      if (stagesGroup) {
+        stagesGroup.style.display = algoSelect.value === "leitner" ? "block" : "none";
+      }
     }
-  }
-  algoSelect?.addEventListener("change", updateStagesVisibility);
-  algoSelect.value = currentSettings?.algorithm || "sm2";
-  stagesInput.value = (currentSettings?.leitnerStages || [1, 3, 7, 14, 30, 60]).join(", ");
-  autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
-  reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
-  updateStagesVisibility();
-  saveBtn?.addEventListener("click", async () => {
-    const rawStages = stagesInput.value.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n) && n > 0);
-    const newSettings = {
-      algorithm: algoSelect.value,
-      leitnerStages: rawStages.length ? rawStages : [1, 3, 7, 14, 30, 60],
-      autoPromptOnSolve: autoPromptCheck.checked,
-      dailyReminderEnabled: reminderCheck.checked
-    };
-    currentSettings = await saveSettings(newSettings);
-    alert("\u2605 CONFIGURATION SAVED \u2605");
-    await refreshHudAndViews();
-  });
-  document.getElementById("cfg-btn-export")?.addEventListener("click", async () => {
-    const dataStr = await exportData();
-    const blob = new Blob([dataStr], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `leetrecall-savefile-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-  const importFile = (
-    /** @type {HTMLInputElement} */
-    document.getElementById("cfg-import-file")
-  );
-  importFile?.addEventListener("change", async () => {
-    const file = importFile.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try {
-        const text = ev.target?.result;
-        await importData(String(text));
-        alert("\u2605 MEMORY RESTORED! \u2605");
+    algoSelect?.addEventListener("change", updateStagesVisibility);
+    algoSelect.value = currentSettings?.algorithm || "sm2";
+    stagesInput.value = (currentSettings?.leitnerStages || [1, 3, 7, 14, 30, 60]).join(", ");
+    autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
+    reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
+    updateStagesVisibility();
+    saveBtn?.addEventListener("click", async () => {
+      const rawStages = stagesInput.value.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n) && n > 0);
+      const newSettings = {
+        algorithm: algoSelect.value,
+        leitnerStages: rawStages.length ? rawStages : [1, 3, 7, 14, 30, 60],
+        autoPromptOnSolve: autoPromptCheck.checked,
+        dailyReminderEnabled: reminderCheck.checked
+      };
+      currentSettings = await saveSettings(newSettings);
+      alert("\u2605 CONFIGURATION SAVED \u2605");
+      await refreshHudAndViews();
+    });
+    document.getElementById("cfg-btn-export")?.addEventListener("click", async () => {
+      const dataStr = await exportData();
+      const blob = new Blob([dataStr], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `leetrecall-savefile-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    const importFile = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-import-file")
+    );
+    importFile?.addEventListener("change", async () => {
+      const file = importFile.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        try {
+          const text = ev.target?.result;
+          await importData(String(text));
+          alert("\u2605 MEMORY RESTORED! \u2605");
+          currentSettings = await getSettings();
+          await refreshHudAndViews();
+        } catch {
+          alert("Error parsing save file.");
+        }
+      };
+      reader.readAsText(file);
+    });
+    document.getElementById("cfg-btn-wipe")?.addEventListener("click", async () => {
+      if (confirm("\u26A0\uFE0F FORMAT MEMORY: Are you sure you want to delete all tracked problems?")) {
+        await clearAllData();
+        alert("Memory wiped.");
         currentSettings = await getSettings();
         await refreshHudAndViews();
-      } catch {
-        alert("Error parsing save file.");
       }
-    };
-    reader.readAsText(file);
-  });
-  document.getElementById("cfg-btn-wipe")?.addEventListener("click", async () => {
-    if (confirm("\u26A0\uFE0F FORMAT MEMORY: Are you sure you want to delete all tracked problems?")) {
-      await clearAllData();
-      alert("Memory wiped.");
-      currentSettings = await getSettings();
-      await refreshHudAndViews();
-    }
-  });
-}
-function escapeHtml(str) {
-  if (!str) return "";
-  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+    });
+  }
+  function escapeHtml(str) {
+    if (!str) return "";
+    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+})();
