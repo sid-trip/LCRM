@@ -176,6 +176,50 @@ test('Submission Filter: Time Limit Exceeded (status_code 14) is strictly REJECT
   assert.equal(sandbox.postedMessages.length, 0, 'TLE must NEVER trigger solve notification');
 });
 
+test('Submission Filter: Memory Limit Exceeded (MLE, status_code 12) is strictly REJECTED', async () => {
+  const sandbox = createInterceptorSandbox();
+
+  await sandbox.simulateFetch(
+    'https://leetcode.com/problems/two-sum/submit/',
+    'POST',
+    { submission_id: 2005 }
+  );
+
+  await sandbox.simulateFetch(
+    'https://leetcode.com/submissions/detail/2005/check/',
+    'GET',
+    {
+      state: 'SUCCESS',
+      status_code: 12,
+      status_msg: 'Memory Limit Exceeded'
+    }
+  );
+
+  assert.equal(sandbox.postedMessages.length, 0, 'Memory Limit Exceeded (MLE) must NEVER trigger solve notification');
+});
+
+test('Submission Filter: Output Limit Exceeded (OLE, status_code 13) is strictly REJECTED', async () => {
+  const sandbox = createInterceptorSandbox();
+
+  await sandbox.simulateFetch(
+    'https://leetcode.com/problems/two-sum/submit/',
+    'POST',
+    { submission_id: 2006 }
+  );
+
+  await sandbox.simulateFetch(
+    'https://leetcode.com/submissions/detail/2006/check/',
+    'GET',
+    {
+      state: 'SUCCESS',
+      status_code: 13,
+      status_msg: 'Output Limit Exceeded'
+    }
+  );
+
+  assert.equal(sandbox.postedMessages.length, 0, 'Output Limit Exceeded (OLE) must NEVER trigger solve notification');
+});
+
 test('Submission Filter: Runtime Error (status_code 15) is strictly REJECTED', async () => {
   const sandbox = createInterceptorSandbox();
 
