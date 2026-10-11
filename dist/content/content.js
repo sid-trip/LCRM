@@ -550,6 +550,7 @@ query getQuestionDetail($titleSlug: String!) {
 
   // src/content/content.js
   var lastProcessedSubmissionTime = 0;
+  var lastProcessedSubmissionId = null;
   var currentModalOverlay = null;
   var currentWidgetPopover = null;
   function appendToPage(el) {
@@ -585,40 +586,17 @@ query getQuestionDetail($titleSlug: String!) {
       handleAcceptedSubmission(event.detail);
     }
   });
-  function setupDOMObserver() {
-    let debounceTimeout = null;
-    const observer = new MutationObserver((mutations) => {
-      const slug = parseSlugFromUrl(window.location.pathname);
-      if (!slug) return;
-      for (const mutation of mutations) {
-        if (mutation.type === "childList" && mutation.addedNodes.length) {
-          for (const node of mutation.addedNodes) {
-            if (node.nodeType === Node.ELEMENT_NODE) {
-              const el = (
-                /** @type {HTMLElement} */
-                node
-              );
-              const text = el.textContent || "";
-              if (text.includes("Accepted") && (el.matches('[data-e2e-locator="submission-result"]') || el.querySelector('[data-e2e-locator="submission-result"]') || el.className.includes("green") || el.className.includes("success"))) {
-                if (debounceTimeout) clearTimeout(debounceTimeout);
-                debounceTimeout = setTimeout(() => {
-                  handleAcceptedSubmission({ slug });
-                }, 600);
-                return;
-              }
-            }
-          }
-        }
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  }
   async function handleAcceptedSubmission(submissionDetails) {
     const now = Date.now();
-    if (now - lastProcessedSubmissionTime < 8e3) {
+    const subId = submissionDetails?.submissionId;
+    if (subId && subId === lastProcessedSubmissionId) {
+      return;
+    }
+    if (now - lastProcessedSubmissionTime < 5e3) {
       return;
     }
     lastProcessedSubmissionTime = now;
+    if (subId) lastProcessedSubmissionId = subId;
     const slug = submissionDetails.slug || parseSlugFromUrl(window.location.pathname);
     if (!slug) return;
     const settings = await getSettings();
@@ -1018,7 +996,6 @@ query getQuestionDetail($titleSlug: String!) {
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   injectNetworkInterceptor();
-  setupDOMObserver();
   setTimeout(initFloatingWidget, 1500);
   window.addEventListener("popstate", () => {
     setTimeout(updateFloatingWidget, 1e3);

@@ -9,6 +9,7 @@ import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
 import { isDue, formatRelative, formatDate } from '../core/dateUtils.js';
 
 let lastProcessedSubmissionTime = 0;
+let lastProcessedSubmissionId = null;
 let currentModalOverlay = null;
 let currentWidgetPopover = null;
 
@@ -39,7 +40,7 @@ function injectNetworkInterceptor() {
   }
 }
 
-// 2. Listen for messages from injected interceptor
+// 2. Listen for messages from injected interceptor (Strict single source of truth)
 window.addEventListener('message', (event) => {
   if (event.source !== window || !event.data || event.data.type !== 'LEETREPEAT_SUBMISSION_ACCEPTED') {
     return;
@@ -53,48 +54,20 @@ document.addEventListener('leetrepeat:accepted', (event) => {
   }
 });
 
-// 3. Fallback: MutationObserver for DOM changes indicating "Accepted"
-function setupDOMObserver() {
-  let debounceTimeout = null;
-
-  const observer = new MutationObserver((mutations) => {
-    const slug = parseSlugFromUrl(window.location.pathname);
-    if (!slug) return;
-
-    for (const mutation of mutations) {
-      if (mutation.type === 'childList' && mutation.addedNodes.length) {
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            const el = /** @type {HTMLElement} */ (node);
-            const text = el.textContent || '';
-            if (text.includes('Accepted') && (
-              el.matches('[data-e2e-locator="submission-result"]') ||
-              el.querySelector('[data-e2e-locator="submission-result"]') ||
-              el.className.includes('green') ||
-              el.className.includes('success')
-            )) {
-              if (debounceTimeout) clearTimeout(debounceTimeout);
-              debounceTimeout = setTimeout(() => {
-                handleAcceptedSubmission({ slug });
-              }, 600);
-              return;
-            }
-          }
-        }
-      }
-    }
-  });
-
-  observer.observe(document.body, { childList: true, subtree: true });
-}
-
-// 4. Handle accepted submission event
+// 3. Handle verified accepted submission event
 async function handleAcceptedSubmission(submissionDetails) {
   const now = Date.now();
-  if (now - lastProcessedSubmissionTime < 8000) {
+  const subId = submissionDetails?.submissionId;
+
+  // Deduplicate by submission ID and timestamp cooldown
+  if (subId && subId === lastProcessedSubmissionId) {
+    return;
+  }
+  if (now - lastProcessedSubmissionTime < 5000) {
     return;
   }
   lastProcessedSubmissionTime = now;
+  if (subId) lastProcessedSubmissionId = subId;
 
   const slug = submissionDetails.slug || parseSlugFromUrl(window.location.pathname);
   if (!slug) return;
@@ -559,7 +532,6 @@ function escapeHtml(str) {
 }
 
 injectNetworkInterceptor();
-setupDOMObserver();
 setTimeout(initFloatingWidget, 1500);
 
 window.addEventListener('popstate', () => {

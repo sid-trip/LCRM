@@ -3,6 +3,10 @@
  * Runs in the LeetCode webpage context (window) to observe fetch and XMLHttpRequest.
  * Accurately pairs POST /problems/{slug}/submit/ with GET /submissions/detail/{id}/check/
  * to detect Accepted submissions with status_code === 10.
+ *
+ * CRITICAL FILTER: Under NO condition will non-accepted submissions (Wrong Answer,
+ * Time Limit Exceeded, Runtime Error, Compile Error), "Run Code" test runs,
+ * or passive viewing of past solutions trigger an accepted solve event.
  */
 (() => {
   if (window.__LEETREPEAT_INTERCEPTOR_LOADED__) return;
@@ -10,7 +14,8 @@
 
   const NOTIFY_EVENT = 'LEETREPEAT_SUBMISSION_ACCEPTED';
   const SUBMISSION_URL_PATTERN = /\/(submit|check)\/?(?:\?|$)/;
-  const pendingSubmissions = new Map(); // submissionId -> slug
+  // Map of submissionId -> { slug: string, timestamp: number }
+  const pendingSubmissions = new Map();
 
   function extractSlugFromUrl(url) {
     if (!url) return '';
@@ -20,6 +25,16 @@
 
   function getCurrentProblemSlug() {
     return extractSlugFromUrl(window.location.pathname);
+  }
+
+  function cleanupStaleSubmissions() {
+    const now = Date.now();
+    for (const [id, info] of pendingSubmissions.entries()) {
+      // Purge entries older than 5 minutes
+      if (now - (info.timestamp || 0) > 300000) {
+        pendingSubmissions.delete(id);
+      }
+    }
   }
 
   function notifyAccepted(payload) {
@@ -33,7 +48,7 @@
       // Ignore
     }
 
-    console.log('[LeetRecall] 🎯 Accepted submission detected:', payload);
+    console.log('[LeetRecall] 🎯 Genuine Accepted submission verified:', payload);
   }
 
   function inspectResponse(rawUrl, method, data) {
@@ -42,54 +57,121 @@
       const url = new URL(rawUrl, window.location.href);
       if (url.origin !== window.location.origin) return;
 
+      cleanupStaleSubmissions();
       const currentSlug = getCurrentProblemSlug();
+      const now = Date.now();
 
-      // 1. Check for initial submit request: POST /problems/<slug>/submit/
-      const submitSlug = url.pathname.match(/^\/problems\/([^/]+)\/submit\/?$/)?.[1]?.toLowerCase();
-      if (method.toUpperCase() === 'POST' && submitSlug && 'submission_id' in data) {
-        const id = data.submission_id;
+      // 1. Track initial submit request: POST /problems/<slug>/submit/
+      // Matches: /problems/two-sum/submit/ or /en/problems/two-sum/submit
+      const submitMatch = url.pathname.match(/(?:^|\/)problems\/([^/]+)\/submit\/?$/);
+      if (method.toUpperCase() === 'POST' && submitMatch) {
+        const submitSlug = submitMatch[1].toLowerCase();
+        const id = data.submission_id ?? data.submissionId;
         if (id !== undefined && id !== null) {
-          if (pendingSubmissions.size >= 100) pendingSubmissions.clear();
-          pendingSubmissions.set(String(id), submitSlug);
+          pendingSubmissions.set(String(id), {
+            slug: submitSlug,
+            timestamp: now
+          });
+          console.log(`[LeetRecall] 📝 Tracked pending submission #${id} for '${submitSlug}'`);
+        }
+        return;
+      }
+
+      // Track GraphQL submitCode mutation if present
+      if (method.toUpperCase() === 'POST' && url.pathname.includes('/graphql') && data?.data?.submitCode) {
+        const id = data.data.submitCode.submissionId ?? data.data.submitCode.submission_id;
+        if (id !== undefined && id !== null) {
+          pendingSubmissions.set(String(id), {
+            slug: currentSlug,
+            timestamp: now
+          });
+          console.log(`[LeetRecall] 📝 Tracked pending GraphQL submission #${id}`);
         }
         return;
       }
 
       // 2. Check for polling check request: GET /submissions/detail/<id>/(v2/)?check/
-      const checkIdMatch = url.pathname.match(/^\/submissions\/detail\/(\d+)\/(?:v2\/)?check\/?$/);
+      const checkIdMatch = url.pathname.match(/\/submissions\/detail\/(\d+)\/(?:v2\/)?check\/?$/);
       if (checkIdMatch && checkIdMatch[1]) {
         const id = checkIdMatch[1];
-        const pairedSlug = pendingSubmissions.get(id) || currentSlug;
 
+        // CRITICAL FILTER: Must be an explicitly tracked submission from this session!
+        // This strictly rejects "Run Code" (/interpret_solution/), viewing old submissions, etc.
+        if (!pendingSubmissions.has(id)) {
+          return;
+        }
+
+        const submissionInfo = pendingSubmissions.get(id);
+
+        // When judge finishes evaluation
         if (data.state === 'SUCCESS') {
+          // Immediately remove from pending so it can never be processed twice
           pendingSubmissions.delete(id);
 
-          // status_code 10 means "Accepted" on LeetCode
-          if (data.status_code === 10 || data.status_msg === 'Accepted') {
-            notifyAccepted({
-              slug: pairedSlug,
-              submissionId: id,
-              runtime: data.status_runtime || (data.runtime ? `${data.runtime} ms` : ''),
-              memory: data.status_memory || (data.memory ? `${data.memory} MB` : ''),
-              lang: data.lang || '',
-              timestamp: new Date().toISOString()
-            });
+          // STRICT VERDICT VALIDATION:
+          // LeetCode judge status codes:
+          // 10: Accepted
+          // 11: Wrong Answer
+          // 12: Memory Limit Exceeded
+          // 13: Output Limit Exceeded
+          // 14: Time Limit Exceeded
+          // 15: Runtime Error
+          // 16, 20: Compile Error
+          const statusCode = data.status_code ?? data.statusCode;
+          const statusMsg = String(data.status_msg ?? data.statusMsg ?? '').trim();
+
+          const isAccepted = (statusCode === 10 || statusCode === '10') &&
+            statusMsg.toLowerCase() === 'accepted';
+
+          if (!isAccepted) {
+            console.warn(`[LeetRecall] ❌ Submission #${id} rejected by judge: [${statusCode}] ${statusMsg}`);
+            return;
           }
+
+          // Verified genuinely Accepted submission
+          notifyAccepted({
+            slug: submissionInfo.slug || currentSlug,
+            submissionId: id,
+            runtime: data.status_runtime || (data.runtime ? `${data.runtime} ms` : ''),
+            memory: data.status_memory || (data.memory ? `${data.memory} MB` : ''),
+            lang: data.lang || '',
+            timestamp: new Date().toISOString()
+          });
         }
         return;
       }
 
-      // 3. Fallback for GraphQL submission status mutations or responses
-      if (data?.data?.submissionStatus?.statusMsg === 'Accepted' || data?.data?.submissionDetails?.statusDisplay === 'Accepted') {
-        const sub = data.data.submissionStatus || data.data.submissionDetails;
-        notifyAccepted({
-          slug: currentSlug,
-          submissionId: sub.id,
-          runtime: sub.runtimeDisplay || sub.runtime,
-          memory: sub.memoryDisplay || sub.memory,
-          lang: sub.lang?.name || sub.lang,
-          timestamp: new Date().toISOString()
-        });
+      // 3. GraphQL polling check (if submissionStatus query is used for polling)
+      if (url.pathname.includes('/graphql') && data?.data?.submissionStatus) {
+        const statusObj = data.data.submissionStatus;
+        const id = String(statusObj.id ?? statusObj.submissionId ?? '');
+        if (!id || !pendingSubmissions.has(id)) {
+          return;
+        }
+
+        if (statusObj.state === 'SUCCESS') {
+          const submissionInfo = pendingSubmissions.get(id);
+          pendingSubmissions.delete(id);
+
+          const statusCode = statusObj.statusCode ?? statusObj.status_code;
+          const statusMsg = String(statusObj.statusMsg ?? statusObj.status_msg ?? '').trim();
+          const isAccepted = (statusCode === 10 || statusCode === '10') &&
+            statusMsg.toLowerCase() === 'accepted';
+
+          if (!isAccepted) {
+            console.warn(`[LeetRecall] ❌ GraphQL submission #${id} rejected by judge: [${statusCode}] ${statusMsg}`);
+            return;
+          }
+
+          notifyAccepted({
+            slug: submissionInfo.slug || currentSlug,
+            submissionId: id,
+            runtime: statusObj.runtimeDisplay || statusObj.runtime || '',
+            memory: statusObj.memoryDisplay || statusObj.memory || '',
+            lang: statusObj.lang?.name || statusObj.lang || '',
+            timestamp: new Date().toISOString()
+          });
+        }
       }
     } catch {
       // Never break page execution
