@@ -3,7 +3,7 @@
  * Backed by chrome.storage.local with automatic fallback for tests and development.
  */
 
-import { calculateNextReview, reconstructScheduleFromHistory, DEFAULT_SETTINGS, RECALL_RATINGS } from './srs.js';
+import { calculateNextReview, reconstructScheduleFromHistory, disperseBacklog, DEFAULT_SETTINGS, RECALL_RATINGS } from './srs.js';
 import { isDue, calculateStreak } from './dateUtils.js';
 import {
   fetchAllSolvedProblemsFromSession,
@@ -129,13 +129,30 @@ export async function deleteProblem(slug) {
 }
 
 /**
- * Get all problems currently due for review
+ * Get problems currently due for review today (capped at maxDailyReviews to avoid backlog overwhelm)
  */
-export async function getDueProblems(referenceDate = new Date()) {
+export async function getDueProblems(referenceDate = new Date(), applyLimit = true) {
   const problemsList = await getAllProblemsList();
-  return problemsList
+  const settings = await getSettings();
+  const maxDaily = settings?.maxDailyReviews !== undefined ? settings.maxDailyReviews : 10;
+
+  const dueList = problemsList
     .filter(p => isDue(p.nextReviewDate, referenceDate))
     .sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+
+  if (applyLimit && maxDaily > 0 && dueList.length > maxDaily) {
+    return dueList.slice(0, maxDaily);
+  }
+
+  return dueList;
+}
+
+/**
+ * Returns total count of all problems currently due/overdue (unfiltered by daily quota)
+ */
+export async function getTotalDueCount(referenceDate = new Date()) {
+  const problemsList = await getAllProblemsList();
+  return problemsList.filter(p => isDue(p.nextReviewDate, referenceDate)).length;
 }
 
 /**
@@ -350,6 +367,13 @@ export async function syncAuthenticatedAccount(onProgress = null) {
     }
   }
 
+  // Smoothly stagger the imported backlog across upcoming days so the user is never flooded with 100+ items on day 1
+  const maxDaily = settings.maxDailyReviews || 10;
+  disperseBacklog(updatedList, maxDaily);
+  for (const p of updatedList) {
+    existingMap[p.slug] = p;
+  }
+
   // Batch persist all problems in one operation for performance
   await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
   await saveSettings({ leetcodeUsername: username });
@@ -426,6 +450,12 @@ export async function syncUserHistory(username = null, onProgress = null) {
       updatedList.push(problemToSave);
     }
 
+    const maxDaily = settings.maxDailyReviews || 10;
+    disperseBacklog(updatedList, maxDaily);
+    for (const p of updatedList) {
+      existingMap[p.slug] = p;
+    }
+
     await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
     await saveSettings({ leetcodeUsername: cleanUsername });
 
@@ -440,6 +470,7 @@ export async function getStats(referenceDate = new Date()) {
   const problems = await getAllProblemsList();
   const reviews = await getReviewHistory();
   const dueProblems = await getDueProblems(referenceDate);
+  const totalDueCount = await getTotalDueCount(referenceDate);
 
   const difficultyCounts = {
     Easy: 0,
@@ -468,6 +499,7 @@ export async function getStats(referenceDate = new Date()) {
   return {
     totalProblems: problems.length,
     dueTodayCount: dueProblems.length,
+    totalDueCount,
     streak,
     totalReviews: reviews.length,
     difficultyCounts,
@@ -531,13 +563,32 @@ export async function clearAllData() {
 }
 
 /**
+ * Smoothly re-distributes any currently overdue backlog across upcoming days
+ * to eliminate "100+ questions due today" floods.
+ */
+export async function redisperseExistingBacklog(maxDaily = 10) {
+  const problems = await getAllProblemsList();
+  const settings = await getSettings();
+  const limit = maxDaily || settings.maxDailyReviews || 10;
+
+  const dispersed = disperseBacklog(problems, limit);
+  const existingMap = {};
+  for (const p of dispersed) {
+    existingMap[p.slug] = p;
+  }
+
+  await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
+  notifyBackgroundUpdate();
+  return dispersed;
+}
+
+/**
  * Notifies the background service worker to recalculate badge count
  */
 function notifyBackgroundUpdate() {
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
     try {
       chrome.runtime.sendMessage({ action: 'UPDATE_BADGE' }, () => {
-        // Ignore errors if background isn't listening right now
         if (chrome.runtime.lastError) { /* ignore */ }
       });
     } catch {
@@ -545,3 +596,4 @@ function notifyBackgroundUpdate() {
     }
   }
 }
+

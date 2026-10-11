@@ -5,6 +5,8 @@
  *  2. Leitner Box / Fixed Stage Intervals Algorithm
  */
 
+import { startOfDay, isDue } from './dateUtils.js';
+
 export const RECALL_RATINGS = {
   AGAIN: 1, // Complete blackout, needed solution
   HARD: 2,  // Recalled with significant struggle or hints
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS = {
   autoScheduleDefault: true, // Automatically mark as default difficulty without prompting
   defaultRecallRating: RECALL_RATINGS.GOOD, // Default recall difficulty (3 = Good)
   leetcodeUsername: '',
+  maxDailyReviews: 10, // Max number of due reviews presented per day to avoid backlog shock
   theme: 'dark',
   targetDailyReviews: 5
 };
@@ -228,3 +231,53 @@ export function reconstructScheduleFromHistory(pastDates = [], settings = DEFAUL
 
   return currentState;
 }
+
+/**
+ * Staggers a backlog of overdue/imported problems smoothly across upcoming days
+ * so the user is never flooded with 100+ questions on a single day.
+ * Ensures at most maxPerDay problems are assigned to any upcoming day.
+ */
+export function disperseBacklog(problems = [], maxPerDay = 10, startDate = new Date()) {
+  if (!problems || problems.length === 0) return problems;
+
+  const start = startOfDay(startDate);
+  const overdue = [];
+  const future = [];
+
+  for (const p of problems) {
+    if (isDue(p.nextReviewDate, start)) {
+      overdue.push(p);
+    } else {
+      future.push(p);
+    }
+  }
+
+  // Prioritize problems with fewer repetitions first, then frontend ID
+  overdue.sort((a, b) => {
+    const diff = (a.repetitions || 0) - (b.repetitions || 0);
+    if (diff !== 0) return diff;
+    const idA = parseInt(a.frontendId, 10) || 0;
+    const idB = parseInt(b.frontendId, 10) || 0;
+    return idA - idB;
+  });
+
+  let dayOffset = 0;
+  let countForDay = 0;
+
+  for (const p of overdue) {
+    if (countForDay >= maxPerDay) {
+      dayOffset++;
+      countForDay = 0;
+    }
+
+    const scheduledDate = new Date(start);
+    scheduledDate.setDate(scheduledDate.getDate() + dayOffset);
+    scheduledDate.setHours(9, 0, 0, 0);
+
+    p.nextReviewDate = scheduledDate.toISOString();
+    countForDay++;
+  }
+
+  return [...overdue, ...future];
+}
+

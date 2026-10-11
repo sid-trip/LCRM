@@ -1,4 +1,17 @@
 (() => {
+  // src/core/dateUtils.js
+  function startOfDay(date = /* @__PURE__ */ new Date()) {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return false;
+    const target = startOfDay(new Date(dueDate));
+    const ref = startOfDay(referenceDate);
+    return target.getTime() <= ref.getTime();
+  }
+
   // src/core/srs.js
   var RECALL_RATINGS = {
     AGAIN: 1,
@@ -24,22 +37,11 @@
     defaultRecallRating: RECALL_RATINGS.GOOD,
     // Default recall difficulty (3 = Good)
     leetcodeUsername: "",
+    maxDailyReviews: 10,
+    // Max number of due reviews presented per day to avoid backlog shock
     theme: "dark",
     targetDailyReviews: 5
   };
-
-  // src/core/dateUtils.js
-  function startOfDay(date = /* @__PURE__ */ new Date()) {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }
-  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-    if (!dueDate) return false;
-    const target = startOfDay(new Date(dueDate));
-    const ref = startOfDay(referenceDate);
-    return target.getTime() <= ref.getTime();
-  }
 
   // src/core/storage.js
   var STORAGE_KEYS = {
@@ -73,9 +75,15 @@
     const problemsMap = await getProblems();
     return Object.values(problemsMap);
   }
-  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date()) {
+  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date(), applyLimit = true) {
     const problemsList = await getAllProblemsList();
-    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+    const settings = await getSettings();
+    const maxDaily = settings?.maxDailyReviews !== void 0 ? settings.maxDailyReviews : 10;
+    const dueList = problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+    if (applyLimit && maxDaily > 0 && dueList.length > maxDaily) {
+      return dueList.slice(0, maxDaily);
+    }
+    return dueList;
   }
   async function getSettings() {
     const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);

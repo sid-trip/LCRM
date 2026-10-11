@@ -197,6 +197,46 @@ query getQuestionDetail($titleSlug: String!) {
     }
   }
 
+  // src/core/dateUtils.js
+  function startOfDay(date = /* @__PURE__ */ new Date()) {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return false;
+    const target = startOfDay(new Date(dueDate));
+    const ref = startOfDay(referenceDate);
+    return target.getTime() <= ref.getTime();
+  }
+  function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return "No schedule";
+    const target = startOfDay(new Date(dueDate)).getTime();
+    const ref = startOfDay(referenceDate).getTime();
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const diffDays = Math.round((target - ref) / oneDayMs);
+    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
+    if (diffDays === -1) return "Yesterday (Overdue)";
+    if (diffDays === 0) return "Due today";
+    if (diffDays === 1) return "Tomorrow";
+    if (diffDays < 7) return `In ${diffDays} days`;
+    if (diffDays < 30) {
+      const weeks = Math.round(diffDays / 7);
+      return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
+    }
+    const months = Math.round(diffDays / 30);
+    return `In ${months} month${months > 1 ? "s" : ""}`;
+  }
+  function formatDate(dateString) {
+    if (!dateString) return "";
+    const d = new Date(dateString);
+    return d.toLocaleDateString(void 0, {
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
+  }
+
   // src/core/srs.js
   var RECALL_RATINGS = {
     AGAIN: 1,
@@ -222,6 +262,8 @@ query getQuestionDetail($titleSlug: String!) {
     defaultRecallRating: RECALL_RATINGS.GOOD,
     // Default recall difficulty (3 = Good)
     leetcodeUsername: "",
+    maxDailyReviews: 10,
+    // Max number of due reviews presented per day to avoid backlog shock
     theme: "dark",
     targetDailyReviews: 5
   };
@@ -343,46 +385,6 @@ query getQuestionDetail($titleSlug: String!) {
     if (days < 30) return `${days}d`;
     const months = Math.round(days / 30 * 10) / 10;
     return `${months}mo`;
-  }
-
-  // src/core/dateUtils.js
-  function startOfDay(date = /* @__PURE__ */ new Date()) {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }
-  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-    if (!dueDate) return false;
-    const target = startOfDay(new Date(dueDate));
-    const ref = startOfDay(referenceDate);
-    return target.getTime() <= ref.getTime();
-  }
-  function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-    if (!dueDate) return "No schedule";
-    const target = startOfDay(new Date(dueDate)).getTime();
-    const ref = startOfDay(referenceDate).getTime();
-    const oneDayMs = 24 * 60 * 60 * 1e3;
-    const diffDays = Math.round((target - ref) / oneDayMs);
-    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
-    if (diffDays === -1) return "Yesterday (Overdue)";
-    if (diffDays === 0) return "Due today";
-    if (diffDays === 1) return "Tomorrow";
-    if (diffDays < 7) return `In ${diffDays} days`;
-    if (diffDays < 30) {
-      const weeks = Math.round(diffDays / 7);
-      return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
-    }
-    const months = Math.round(diffDays / 30);
-    return `In ${months} month${months > 1 ? "s" : ""}`;
-  }
-  function formatDate(dateString) {
-    if (!dateString) return "";
-    const d = new Date(dateString);
-    return d.toLocaleDateString(void 0, {
-      month: "short",
-      day: "numeric",
-      year: "numeric"
-    });
   }
 
   // src/core/storage.js

@@ -1,4 +1,111 @@
 (() => {
+  // src/core/dateUtils.js
+  function startOfDay(date = /* @__PURE__ */ new Date()) {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return false;
+    const target = startOfDay(new Date(dueDate));
+    const ref = startOfDay(referenceDate);
+    return target.getTime() <= ref.getTime();
+  }
+  function getDueCategory(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return "upcoming";
+    const target = startOfDay(new Date(dueDate)).getTime();
+    const ref = startOfDay(referenceDate).getTime();
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const diffDays = Math.round((target - ref) / oneDayMs);
+    if (diffDays < 0) return "overdue";
+    if (diffDays === 0) return "today";
+    if (diffDays === 1) return "tomorrow";
+    return "upcoming";
+  }
+  function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return "No schedule";
+    const target = startOfDay(new Date(dueDate)).getTime();
+    const ref = startOfDay(referenceDate).getTime();
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const diffDays = Math.round((target - ref) / oneDayMs);
+    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
+    if (diffDays === -1) return "Yesterday (Overdue)";
+    if (diffDays === 0) return "Due today";
+    if (diffDays === 1) return "Tomorrow";
+    if (diffDays < 7) return `In ${diffDays} days`;
+    if (diffDays < 30) {
+      const weeks = Math.round(diffDays / 7);
+      return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
+    }
+    const months = Math.round(diffDays / 30);
+    return `In ${months} month${months > 1 ? "s" : ""}`;
+  }
+  function formatDate(dateString) {
+    if (!dateString) return "";
+    const d = new Date(dateString);
+    return d.toLocaleDateString(void 0, {
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
+  }
+  function getForecast(problems = [], daysCount = 7, referenceDate = /* @__PURE__ */ new Date()) {
+    const forecast = [];
+    const ref = startOfDay(referenceDate);
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    for (let i = 0; i < daysCount; i++) {
+      const dayDate = new Date(ref.getTime() + i * oneDayMs);
+      const dayLabel = i === 0 ? "Today" : i === 1 ? "Tomorrow" : dayDate.toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" });
+      forecast.push({
+        dayIndex: i,
+        date: dayDate.toISOString(),
+        label: dayLabel,
+        count: 0,
+        problems: []
+      });
+    }
+    for (const p of problems) {
+      if (!p.nextReviewDate) continue;
+      const target = startOfDay(new Date(p.nextReviewDate)).getTime();
+      const diffDays = Math.round((target - ref.getTime()) / oneDayMs);
+      if (diffDays <= 0) {
+        forecast[0].count++;
+        forecast[0].problems.push(p);
+      } else if (diffDays < daysCount) {
+        forecast[diffDays].count++;
+        forecast[diffDays].problems.push(p);
+      }
+    }
+    return forecast;
+  }
+  function calculateStreak(reviews = [], referenceDate = /* @__PURE__ */ new Date()) {
+    if (!reviews || !reviews.length) return 0;
+    const activeDays = new Set(
+      reviews.map((r) => {
+        const d = new Date(r.date || r.timestamp);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      })
+    );
+    const ref = startOfDay(referenceDate);
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
+    const yesterdayDate = new Date(ref.getTime() - oneDayMs);
+    const yesterdayStr = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
+    let currentCheck = activeDays.has(todayStr) ? ref : activeDays.has(yesterdayStr) ? yesterdayDate : null;
+    if (!currentCheck) return 0;
+    let streak = 0;
+    while (true) {
+      const checkStr = `${currentCheck.getFullYear()}-${String(currentCheck.getMonth() + 1).padStart(2, "0")}-${String(currentCheck.getDate()).padStart(2, "0")}`;
+      if (activeDays.has(checkStr)) {
+        streak++;
+        currentCheck = new Date(currentCheck.getTime() - oneDayMs);
+      } else {
+        break;
+      }
+    }
+    return streak;
+  }
+
   // src/core/srs.js
   var RECALL_RATINGS = {
     AGAIN: 1,
@@ -24,6 +131,8 @@
     defaultRecallRating: RECALL_RATINGS.GOOD,
     // Default recall difficulty (3 = Good)
     leetcodeUsername: "",
+    maxDailyReviews: 10,
+    // Max number of due reviews presented per day to avoid backlog shock
     theme: "dark",
     targetDailyReviews: 5
   };
@@ -160,112 +269,39 @@
     }
     return currentState;
   }
-
-  // src/core/dateUtils.js
-  function startOfDay(date = /* @__PURE__ */ new Date()) {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }
-  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-    if (!dueDate) return false;
-    const target = startOfDay(new Date(dueDate));
-    const ref = startOfDay(referenceDate);
-    return target.getTime() <= ref.getTime();
-  }
-  function getDueCategory(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-    if (!dueDate) return "upcoming";
-    const target = startOfDay(new Date(dueDate)).getTime();
-    const ref = startOfDay(referenceDate).getTime();
-    const oneDayMs = 24 * 60 * 60 * 1e3;
-    const diffDays = Math.round((target - ref) / oneDayMs);
-    if (diffDays < 0) return "overdue";
-    if (diffDays === 0) return "today";
-    if (diffDays === 1) return "tomorrow";
-    return "upcoming";
-  }
-  function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
-    if (!dueDate) return "No schedule";
-    const target = startOfDay(new Date(dueDate)).getTime();
-    const ref = startOfDay(referenceDate).getTime();
-    const oneDayMs = 24 * 60 * 60 * 1e3;
-    const diffDays = Math.round((target - ref) / oneDayMs);
-    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
-    if (diffDays === -1) return "Yesterday (Overdue)";
-    if (diffDays === 0) return "Due today";
-    if (diffDays === 1) return "Tomorrow";
-    if (diffDays < 7) return `In ${diffDays} days`;
-    if (diffDays < 30) {
-      const weeks = Math.round(diffDays / 7);
-      return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
-    }
-    const months = Math.round(diffDays / 30);
-    return `In ${months} month${months > 1 ? "s" : ""}`;
-  }
-  function formatDate(dateString) {
-    if (!dateString) return "";
-    const d = new Date(dateString);
-    return d.toLocaleDateString(void 0, {
-      month: "short",
-      day: "numeric",
-      year: "numeric"
-    });
-  }
-  function getForecast(problems = [], daysCount = 7, referenceDate = /* @__PURE__ */ new Date()) {
-    const forecast = [];
-    const ref = startOfDay(referenceDate);
-    const oneDayMs = 24 * 60 * 60 * 1e3;
-    for (let i = 0; i < daysCount; i++) {
-      const dayDate = new Date(ref.getTime() + i * oneDayMs);
-      const dayLabel = i === 0 ? "Today" : i === 1 ? "Tomorrow" : dayDate.toLocaleDateString(void 0, { weekday: "short", month: "short", day: "numeric" });
-      forecast.push({
-        dayIndex: i,
-        date: dayDate.toISOString(),
-        label: dayLabel,
-        count: 0,
-        problems: []
-      });
-    }
+  function disperseBacklog(problems = [], maxPerDay = 10, startDate = /* @__PURE__ */ new Date()) {
+    if (!problems || problems.length === 0) return problems;
+    const start = startOfDay(startDate);
+    const overdue = [];
+    const future = [];
     for (const p of problems) {
-      if (!p.nextReviewDate) continue;
-      const target = startOfDay(new Date(p.nextReviewDate)).getTime();
-      const diffDays = Math.round((target - ref.getTime()) / oneDayMs);
-      if (diffDays <= 0) {
-        forecast[0].count++;
-        forecast[0].problems.push(p);
-      } else if (diffDays < daysCount) {
-        forecast[diffDays].count++;
-        forecast[diffDays].problems.push(p);
-      }
-    }
-    return forecast;
-  }
-  function calculateStreak(reviews = [], referenceDate = /* @__PURE__ */ new Date()) {
-    if (!reviews || !reviews.length) return 0;
-    const activeDays = new Set(
-      reviews.map((r) => {
-        const d = new Date(r.date || r.timestamp);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      })
-    );
-    const ref = startOfDay(referenceDate);
-    const oneDayMs = 24 * 60 * 60 * 1e3;
-    const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
-    const yesterdayDate = new Date(ref.getTime() - oneDayMs);
-    const yesterdayStr = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
-    let currentCheck = activeDays.has(todayStr) ? ref : activeDays.has(yesterdayStr) ? yesterdayDate : null;
-    if (!currentCheck) return 0;
-    let streak = 0;
-    while (true) {
-      const checkStr = `${currentCheck.getFullYear()}-${String(currentCheck.getMonth() + 1).padStart(2, "0")}-${String(currentCheck.getDate()).padStart(2, "0")}`;
-      if (activeDays.has(checkStr)) {
-        streak++;
-        currentCheck = new Date(currentCheck.getTime() - oneDayMs);
+      if (isDue(p.nextReviewDate, start)) {
+        overdue.push(p);
       } else {
-        break;
+        future.push(p);
       }
     }
-    return streak;
+    overdue.sort((a, b) => {
+      const diff = (a.repetitions || 0) - (b.repetitions || 0);
+      if (diff !== 0) return diff;
+      const idA = parseInt(a.frontendId, 10) || 0;
+      const idB = parseInt(b.frontendId, 10) || 0;
+      return idA - idB;
+    });
+    let dayOffset = 0;
+    let countForDay = 0;
+    for (const p of overdue) {
+      if (countForDay >= maxPerDay) {
+        dayOffset++;
+        countForDay = 0;
+      }
+      const scheduledDate = new Date(start);
+      scheduledDate.setDate(scheduledDate.getDate() + dayOffset);
+      scheduledDate.setHours(9, 0, 0, 0);
+      p.nextReviewDate = scheduledDate.toISOString();
+      countForDay++;
+    }
+    return [...overdue, ...future];
   }
 
   // src/core/leetcode.js
@@ -655,9 +691,19 @@ query getQuestionDetail($titleSlug: String!) {
     notifyBackgroundUpdate();
     return updated;
   }
-  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date()) {
+  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date(), applyLimit = true) {
     const problemsList = await getAllProblemsList();
-    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+    const settings = await getSettings();
+    const maxDaily = settings?.maxDailyReviews !== void 0 ? settings.maxDailyReviews : 10;
+    const dueList = problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+    if (applyLimit && maxDaily > 0 && dueList.length > maxDaily) {
+      return dueList.slice(0, maxDaily);
+    }
+    return dueList;
+  }
+  async function getTotalDueCount(referenceDate = /* @__PURE__ */ new Date()) {
+    const problemsList = await getAllProblemsList();
+    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).length;
   }
   async function getSettings() {
     const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
@@ -812,6 +858,11 @@ query getQuestionDetail($titleSlug: String!) {
         });
       }
     }
+    const maxDaily = settings.maxDailyReviews || 10;
+    disperseBacklog(updatedList, maxDaily);
+    for (const p of updatedList) {
+      existingMap[p.slug] = p;
+    }
     await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
     await saveSettings({ leetcodeUsername: username });
     return {
@@ -825,6 +876,7 @@ query getQuestionDetail($titleSlug: String!) {
     const problems = await getAllProblemsList();
     const reviews = await getReviewHistory();
     const dueProblems = await getDueProblems(referenceDate);
+    const totalDueCount = await getTotalDueCount(referenceDate);
     const difficultyCounts = {
       Easy: 0,
       Medium: 0,
@@ -848,6 +900,7 @@ query getQuestionDetail($titleSlug: String!) {
     return {
       totalProblems: problems.length,
       dueTodayCount: dueProblems.length,
+      totalDueCount,
       streak,
       totalReviews: reviews.length,
       difficultyCounts,
@@ -894,6 +947,19 @@ query getQuestionDetail($titleSlug: String!) {
     await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
     notifyBackgroundUpdate();
   }
+  async function redisperseExistingBacklog(maxDaily = 10) {
+    const problems = await getAllProblemsList();
+    const settings = await getSettings();
+    const limit = maxDaily || settings.maxDailyReviews || 10;
+    const dispersed = disperseBacklog(problems, limit);
+    const existingMap = {};
+    for (const p of dispersed) {
+      existingMap[p.slug] = p;
+    }
+    await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
+    notifyBackgroundUpdate();
+    return dispersed;
+  }
   function notifyBackgroundUpdate() {
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
       try {
@@ -938,6 +1004,16 @@ query getQuestionDetail($titleSlug: String!) {
     document.getElementById("btn-browse-all")?.addEventListener("click", () => {
       document.querySelector('.pixel-tab[data-tab="tab-all"]')?.click();
     });
+    const handleDisperse = async () => {
+      const max = currentSettings?.maxDailyReviews || 10;
+      if (confirm(`\u26A1 Re-disperse overdue backlog evenly across upcoming days (${max} quests / day)?`)) {
+        await redisperseExistingBacklog(max);
+        alert(`\u2605 BACKLOG DISPERSED! Quests spaced out into ${max} per day. \u2605`);
+        await refreshHudAndViews();
+      }
+    };
+    document.getElementById("btn-quick-disperse")?.addEventListener("click", handleDisperse);
+    document.getElementById("cfg-btn-disperse")?.addEventListener("click", handleDisperse);
   }
   async function refreshHudAndViews() {
     const stats = await getStats();
@@ -951,6 +1027,31 @@ query getQuestionDetail($titleSlug: String!) {
     if (dueBadge) {
       if (stats.dueTodayCount > 0) dueBadge.classList.add("has-due");
       else dueBadge.classList.remove("has-due");
+    }
+    const quotaHeader = document.getElementById("due-quota-header");
+    const quotaText = document.getElementById("due-quota-text");
+    const backlogBadge = document.getElementById("due-backlog-badge");
+    const disperseRow = document.getElementById("due-disperse-row");
+    const totalDue = stats.totalDueCount !== void 0 ? stats.totalDueCount : stats.dueTodayCount;
+    const backlogCount = Math.max(0, totalDue - stats.dueTodayCount);
+    if (quotaHeader) {
+      if (totalDue > 0) {
+        quotaHeader.style.display = "block";
+        if (quotaText) quotaText.textContent = `\u2694\uFE0F TODAY'S RAID: ${stats.dueTodayCount} QUESTS`;
+        if (backlogBadge) {
+          if (backlogCount > 0) {
+            backlogBadge.style.display = "inline-block";
+            backlogBadge.textContent = `${backlogCount} QUEUED`;
+          } else {
+            backlogBadge.style.display = "none";
+          }
+        }
+        if (disperseRow) {
+          disperseRow.style.display = backlogCount > 0 ? "block" : "none";
+        }
+      } else {
+        quotaHeader.style.display = "none";
+      }
     }
     const targetDaily = currentSettings?.targetDailyReviews || 5;
     const completedToday = Math.max(0, (stats.totalReviews || 0) % targetDaily);
@@ -1289,6 +1390,10 @@ query getQuestionDetail($titleSlug: String!) {
       /** @type {HTMLSelectElement} */
       document.getElementById("cfg-default-rating")
     );
+    const maxDailyInput = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-max-daily")
+    );
     const autoPromptCheck = (
       /** @type {HTMLInputElement} */
       document.getElementById("cfg-autoprompt")
@@ -1308,6 +1413,7 @@ query getQuestionDetail($titleSlug: String!) {
     stagesInput.value = (currentSettings?.leitnerStages || [1, 3, 7, 14, 30, 60]).join(", ");
     if (autoScheduleCheck) autoScheduleCheck.checked = currentSettings?.autoScheduleDefault !== false;
     if (defaultRatingSelect) defaultRatingSelect.value = String(currentSettings?.defaultRecallRating || 3);
+    if (maxDailyInput) maxDailyInput.value = String(currentSettings?.maxDailyReviews !== void 0 ? currentSettings.maxDailyReviews : 10);
     autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
     reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
     updateStagesVisibility();
@@ -1318,6 +1424,7 @@ query getQuestionDetail($titleSlug: String!) {
         leitnerStages: rawStages.length ? rawStages : [1, 3, 7, 14, 30, 60],
         autoScheduleDefault: autoScheduleCheck ? autoScheduleCheck.checked : true,
         defaultRecallRating: defaultRatingSelect ? parseInt(defaultRatingSelect.value, 10) : 3,
+        maxDailyReviews: maxDailyInput ? parseInt(maxDailyInput.value || "10", 10) : 10,
         autoPromptOnSolve: autoPromptCheck.checked,
         dailyReminderEnabled: reminderCheck.checked
       };

@@ -9,9 +9,9 @@
   --px-border: #473e63;
   --px-border-dark: #000000;
   
-  --px-text: #e0dcf0;
+  --px-text: #ffffff;
   --px-text-bright: #ffffff;
-  --px-text-dim: #8b82a8;
+  --px-text-dim: #c5bedb;
   
   --px-green: #50fa7b;
   --px-yellow: #f1fa8c;
@@ -29,6 +29,9 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+}
+
+img, .pixel-pixelated {
   image-rendering: pixelated;
 }
 
@@ -40,10 +43,13 @@ body.pixel-theme {
   background-color: var(--px-bg);
   color: var(--px-text);
   font-family: var(--px-font-body);
-  font-size: 16px;
-  line-height: 1.3;
+  font-size: 18px;
+  line-height: 1.35;
   letter-spacing: 0.5px;
   user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 .pixel-app {
@@ -54,15 +60,9 @@ body.pixel-theme {
   border: 4px solid var(--px-border-dark);
 }
 
-/* Subtle Retro CRT Scanlines */
+/* Scanlines disabled for maximum crisp text legibility */
 .scanlines {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%);
-  background-size: 100% 4px;
-  z-index: 9999;
-  opacity: 0.35;
+  display: none;
 }
 
 /* Retro Arcade HUD Header */
@@ -179,8 +179,8 @@ body.pixel-theme {
   box-shadow: 2px 2px 0 var(--px-border-dark);
   color: var(--px-text-dim);
   font-family: var(--px-font-title);
-  font-size: 8px;
-  padding: 6px 2px;
+  font-size: 9px;
+  padding: 8px 2px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -205,9 +205,9 @@ body.pixel-theme {
 .tab-pill {
   background: var(--px-red);
   color: #fff;
-  padding: 1px 3px;
+  padding: 2px 4px;
   border-radius: 0;
-  font-size: 7px;
+  font-size: 8px;
 }
 
 .pixel-tab.active .tab-pill {
@@ -279,10 +279,11 @@ body.pixel-theme {
 
 .quest-title-link {
   font-family: var(--px-font-title);
-  font-size: 9px;
-  color: var(--px-text-bright);
+  font-size: 10px;
+  color: var(--px-green);
   text-decoration: none;
-  line-height: 1.4;
+  line-height: 1.5;
+  letter-spacing: 0.3px;
 }
 
 .quest-title-link:hover {
@@ -294,15 +295,17 @@ body.pixel-theme {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-family: var(--px-font-body);
+  font-size: 17px;
   color: var(--px-text-dim);
 }
 
 .quest-due-tag {
   font-family: var(--px-font-title);
-  font-size: 7px;
-  padding: 2px 4px;
+  font-size: 8px;
+  padding: 3px 6px;
   border: 1px solid;
+  letter-spacing: 0.5px;
 }
 .quest-due-tag.overdue { color: var(--px-red); border-color: var(--px-red); }
 .quest-due-tag.today { color: var(--px-orange); border-color: var(--px-orange); }
@@ -310,9 +313,10 @@ body.pixel-theme {
 /* Difficulty Badges */
 .pixel-badge {
   font-family: var(--px-font-title);
-  font-size: 7px;
-  padding: 2px 4px;
+  font-size: 8px;
+  padding: 3px 6px;
   border: 1px solid;
+  letter-spacing: 0.5px;
 }
 .pixel-badge.easy { color: var(--px-green); border-color: var(--px-green); }
 .pixel-badge.medium { color: var(--px-yellow); border-color: var(--px-yellow); }
@@ -323,21 +327,22 @@ body.pixel-theme {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .px-rate-btn {
   background: var(--px-bg-dark);
   border: 2px solid var(--px-border);
   box-shadow: 2px 2px 0 var(--px-border-dark);
-  padding: 6px 2px;
+  padding: 8px 3px;
   display: flex;
   flex-direction: column;
   align-items: center;
   cursor: pointer;
-  color: var(--px-text);
+  color: #ffffff;
   font-family: var(--px-font-title);
-  font-size: 8px;
+  font-size: 9px;
+  letter-spacing: 0.3px;
   transition: none;
 }
 
@@ -357,9 +362,10 @@ body.pixel-theme {
 .px-rate-btn.btn-easy:hover { border-color: var(--px-cyan); color: var(--px-cyan); }
 
 .px-rate-btn small {
-  font-size: 7px;
-  color: var(--px-text-dim);
-  margin-top: 2px;
+  font-size: 8px;
+  color: var(--px-cyan);
+  margin-top: 3px;
+  font-family: var(--px-font-title);
 }
 
 /* Empty State */
@@ -488,7 +494,8 @@ body.pixel-theme {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  font-family: var(--px-font-body);
+  font-size: 17px;
   color: var(--px-text-dim);
 }
 
@@ -501,7 +508,7 @@ body.pixel-theme {
 
 .pixel-label {
   font-family: var(--px-font-title);
-  font-size: 8px;
+  font-size: 9px;
   color: var(--px-cyan);
   margin-bottom: 4px;
   display: block;

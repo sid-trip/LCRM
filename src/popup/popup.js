@@ -13,7 +13,8 @@ import {
   importData,
   clearAllData,
   syncAuthenticatedAccount,
-  syncUserHistory
+  syncUserHistory,
+  redisperseExistingBacklog
 } from '../core/storage.js';
 import { fetchProblemDetails, parseSlugFromUrl, checkLeetCodeSession } from '../core/leetcode.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
@@ -56,6 +57,18 @@ function initPixelTabs() {
   document.getElementById('btn-browse-all')?.addEventListener('click', () => {
     document.querySelector('.pixel-tab[data-tab="tab-all"]')?.click();
   });
+
+  const handleDisperse = async () => {
+    const max = currentSettings?.maxDailyReviews || 10;
+    if (confirm(`⚡ Re-disperse overdue backlog evenly across upcoming days (${max} quests / day)?`)) {
+      await redisperseExistingBacklog(max);
+      alert(`★ BACKLOG DISPERSED! Quests spaced out into ${max} per day. ★`);
+      await refreshHudAndViews();
+    }
+  };
+
+  document.getElementById('btn-quick-disperse')?.addEventListener('click', handleDisperse);
+  document.getElementById('cfg-btn-disperse')?.addEventListener('click', handleDisperse);
 }
 
 // 2. Refresh Arcade HUD and current view
@@ -73,6 +86,35 @@ async function refreshHudAndViews() {
   if (dueBadge) {
     if (stats.dueTodayCount > 0) dueBadge.classList.add('has-due');
     else dueBadge.classList.remove('has-due');
+  }
+
+  // Quota and Backlog banner update
+  const quotaHeader = document.getElementById('due-quota-header');
+  const quotaText = document.getElementById('due-quota-text');
+  const backlogBadge = document.getElementById('due-backlog-badge');
+  const disperseRow = document.getElementById('due-disperse-row');
+
+  const totalDue = stats.totalDueCount !== undefined ? stats.totalDueCount : stats.dueTodayCount;
+  const backlogCount = Math.max(0, totalDue - stats.dueTodayCount);
+
+  if (quotaHeader) {
+    if (totalDue > 0) {
+      quotaHeader.style.display = 'block';
+      if (quotaText) quotaText.textContent = `⚔️ TODAY'S RAID: ${stats.dueTodayCount} QUESTS`;
+      if (backlogBadge) {
+        if (backlogCount > 0) {
+          backlogBadge.style.display = 'inline-block';
+          backlogBadge.textContent = `${backlogCount} QUEUED`;
+        } else {
+          backlogBadge.style.display = 'none';
+        }
+      }
+      if (disperseRow) {
+        disperseRow.style.display = backlogCount > 0 ? 'block' : 'none';
+      }
+    } else {
+      quotaHeader.style.display = 'none';
+    }
   }
 
   // Calculate daily EXP bar
@@ -454,6 +496,7 @@ function initConfigTab() {
   const stagesInput = /** @type {HTMLInputElement} */ (document.getElementById('cfg-stages'));
   const autoScheduleCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-auto-schedule'));
   const defaultRatingSelect = /** @type {HTMLSelectElement} */ (document.getElementById('cfg-default-rating'));
+  const maxDailyInput = /** @type {HTMLInputElement} */ (document.getElementById('cfg-max-daily'));
   const autoPromptCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-autoprompt'));
   const reminderCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-reminders'));
   const saveBtn = document.getElementById('cfg-btn-save');
@@ -471,6 +514,7 @@ function initConfigTab() {
   stagesInput.value = (currentSettings?.leitnerStages || [1, 3, 7, 14, 30, 60]).join(', ');
   if (autoScheduleCheck) autoScheduleCheck.checked = currentSettings?.autoScheduleDefault !== false;
   if (defaultRatingSelect) defaultRatingSelect.value = String(currentSettings?.defaultRecallRating || 3);
+  if (maxDailyInput) maxDailyInput.value = String(currentSettings?.maxDailyReviews !== undefined ? currentSettings.maxDailyReviews : 10);
   autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
   reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
   updateStagesVisibility();
@@ -482,6 +526,7 @@ function initConfigTab() {
       leitnerStages: rawStages.length ? rawStages : [1, 3, 7, 14, 30, 60],
       autoScheduleDefault: autoScheduleCheck ? autoScheduleCheck.checked : true,
       defaultRecallRating: defaultRatingSelect ? parseInt(defaultRatingSelect.value, 10) : 3,
+      maxDailyReviews: maxDailyInput ? parseInt(maxDailyInput.value || '10', 10) : 10,
       autoPromptOnSolve: autoPromptCheck.checked,
       dailyReminderEnabled: reminderCheck.checked
     };

@@ -8,7 +8,10 @@ import {
   syncAuthenticatedAccount,
   clearAllData,
   getAllProblemsList,
-  getSettings
+  getSettings,
+  getDueProblems,
+  saveProblem,
+  redisperseExistingBacklog
 } from '../src/core/storage.js';
 
 test('fetchAllSolvedProblemsFromSession: parses all 309+ AC problems from authenticated session', async () => {
@@ -193,7 +196,42 @@ test('syncAuthenticatedAccount: syncs all 309 problems into storage with SRS dat
     // Settings should have username saved
     const settings = await getSettings();
     assert.equal(settings.leetcodeUsername, 'sky_coder');
+
+    // Due problems should be capped at daily quota (10) instead of all 309 being due today!
+    const dueToday = await getDueProblems(new Date(), true);
+    assert(dueToday.length <= 10, 'Daily quota must cap due problems at 10 to prevent flood');
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
+
+test('redisperseExistingBacklog: spreads 50 flooded overdue problems evenly into 10 per day', async () => {
+  await clearAllData();
+  const pastDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+  // Create 50 overdue problems
+  for (let i = 1; i <= 50; i++) {
+    await saveProblem({
+      slug: `flood-${i}`,
+      title: `Flood Problem ${i}`,
+      nextReviewDate: pastDate
+    });
+  }
+
+  // Before dispersion: all 50 are overdue!
+  const allProblemsBefore = await getAllProblemsList();
+  assert.equal(allProblemsBefore.length, 50);
+
+  // Re-disperse into 10 per day
+  await redisperseExistingBacklog(10);
+
+  // Now, only 10 problems should be due today!
+  const dueToday = await getDueProblems(new Date(), false);
+  const dueTodayOnly = dueToday.filter(p => {
+    const d = new Date(p.nextReviewDate);
+    const now = new Date();
+    return d.toDateString() === now.toDateString();
+  });
+  assert.equal(dueTodayOnly.length, 10, 'Exactly 10 problems should be scheduled for today');
+});
+
