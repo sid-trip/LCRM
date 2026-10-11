@@ -33,6 +33,17 @@
         "*://*.leetcode.com/problems/*"
       ],
       "js": [
+        "injected/interceptor.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://leetcode.com/problems/*",
+        "*://*.leetcode.com/problems/*"
+      ],
+      "js": [
         "content/content.js"
       ],
       "css": [
@@ -44,8 +55,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "injected/interceptor.js",
-        "icons/*"
+        "icons/*",
+        "injected/interceptor.js"
       ],
       "matches": [
         "*://leetcode.com/*",
