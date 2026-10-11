@@ -7,6 +7,7 @@
     "storage",
     "alarms",
     "notifications",
+    "tabs",
     "unlimitedStorage"
   ],
   "host_permissions": [
