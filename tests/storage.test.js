@@ -10,7 +10,8 @@ import {
   getStats,
   exportData,
   importData,
-  clearAllData
+  clearAllData,
+  getSettings
 } from '../src/core/storage.js';
 import { RECALL_RATINGS } from '../src/core/srs.js';
 
@@ -117,3 +118,26 @@ test('Export and import backup data', async () => {
   const restored = await getProblem('two-sum');
   assert.equal(restored.title, 'Two Sum');
 });
+
+test('logReview preserves pastSolveDates and records history', async () => {
+  await clearAllData();
+  const pastDates = ['2026-09-01T10:00:00.000Z', '2026-09-15T10:00:00.000Z'];
+
+  const { problem } = await logReview({
+    slug: '3sum',
+    rating: RECALL_RATINGS.GOOD,
+    pastSolveDates: pastDates,
+    baseDate: new Date('2026-10-11T12:00:00.000Z')
+  });
+
+  assert.equal(problem.pastSolveDates.length, 3);
+  assert(problem.pastSolveDates.includes('2026-09-01T10:00:00.000Z'));
+  assert(problem.pastSolveDates.includes('2026-10-11T12:00:00.000Z'));
+});
+
+test('Settings includes autoScheduleDefault and defaultRecallRating defaults', async () => {
+  const settings = await getSettings();
+  assert.equal(settings.autoScheduleDefault, true);
+  assert.equal(settings.defaultRecallRating, 3);
+});
+

@@ -1,5 +1,15 @@
 (() => {
   // src/core/srs.js
+  var RECALL_RATINGS = {
+    AGAIN: 1,
+    // Complete blackout, needed solution
+    HARD: 2,
+    // Recalled with significant struggle or hints
+    GOOD: 3,
+    // Standard recall with reasonable effort
+    EASY: 4
+    // Immediate, effortless optimal solution
+  };
   var DEFAULT_LEITNER_STAGES = [1, 3, 7, 14, 30, 60];
   var DEFAULT_SETTINGS = {
     algorithm: "sm2",
@@ -9,6 +19,11 @@
     dailyReminderHour: 9,
     // 9:00 AM
     autoPromptOnSolve: true,
+    autoScheduleDefault: true,
+    // Automatically mark as default difficulty without prompting
+    defaultRecallRating: RECALL_RATINGS.GOOD,
+    // Default recall difficulty (3 = Good)
+    leetcodeUsername: "",
     theme: "dark",
     targetDailyReviews: 5
   };

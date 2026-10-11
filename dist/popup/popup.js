@@ -19,6 +19,11 @@
     dailyReminderHour: 9,
     // 9:00 AM
     autoPromptOnSolve: true,
+    autoScheduleDefault: true,
+    // Automatically mark as default difficulty without prompting
+    defaultRecallRating: RECALL_RATINGS.GOOD,
+    // Default recall difficulty (3 = Good)
+    leetcodeUsername: "",
     theme: "dark",
     targetDailyReviews: 5
   };
@@ -141,6 +146,20 @@
     const months = Math.round(days / 30 * 10) / 10;
     return `${months}mo`;
   }
+  function reconstructScheduleFromHistory(pastDates = [], settings = DEFAULT_SETTINGS, defaultRating = RECALL_RATINGS.GOOD) {
+    if (!pastDates || pastDates.length === 0) {
+      return calculateNextReview({}, defaultRating, settings);
+    }
+    const sortedDates = pastDates.map((d) => new Date(d)).filter((d) => !isNaN(d.getTime())).sort((a, b) => a.getTime() - b.getTime());
+    if (sortedDates.length === 0) {
+      return calculateNextReview({}, defaultRating, settings);
+    }
+    let currentState = {};
+    for (const date of sortedDates) {
+      currentState = calculateNextReview(currentState, defaultRating, settings, date);
+    }
+    return currentState;
+  }
 
   // src/core/dateUtils.js
   function startOfDay(date = /* @__PURE__ */ new Date()) {
@@ -182,6 +201,15 @@
     }
     const months = Math.round(diffDays / 30);
     return `In ${months} month${months > 1 ? "s" : ""}`;
+  }
+  function formatDate(dateString) {
+    if (!dateString) return "";
+    const d = new Date(dateString);
+    return d.toLocaleDateString(void 0, {
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
   }
   function getForecast(problems = [], daysCount = 7, referenceDate = /* @__PURE__ */ new Date()) {
     const forecast = [];
@@ -238,6 +266,122 @@
       }
     }
     return streak;
+  }
+
+  // src/core/leetcode.js
+  var LEETCODE_GRAPHQL_ENDPOINT = "https://leetcode.com/graphql/";
+  var QUESTION_DETAIL_QUERY = `
+query getQuestionDetail($titleSlug: String!) {
+  question(titleSlug: $titleSlug) {
+    questionId
+    questionFrontendId
+    title
+    titleSlug
+    difficulty
+    topicTags {
+      name
+      slug
+    }
+  }
+}
+`;
+  function parseSlugFromUrl(input) {
+    if (!input) return "";
+    const trimmed = input.trim();
+    const match = trimmed.match(/problems\/([a-zA-Z0-9-]+)/);
+    if (match && match[1]) {
+      return match[1].toLowerCase();
+    }
+    return trimmed.replace(/^https?:\/\/[^/]+\//, "").replace(/^\/?problems\/?/, "").replace(/\/.*$/, "").toLowerCase();
+  }
+  async function fetchProblemDetails(slug) {
+    const cleanSlug = parseSlugFromUrl(slug);
+    if (!cleanSlug) {
+      throw new Error("Invalid problem slug");
+    }
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          query: QUESTION_DETAIL_QUERY,
+          variables: { titleSlug: cleanSlug }
+        })
+      });
+      if (!response.ok) {
+        throw new Error(`GraphQL request failed with HTTP ${response.status}`);
+      }
+      const json = await response.json();
+      const q = json?.data?.question;
+      if (!q || !q.title) {
+        throw new Error(`Problem not found for slug: ${cleanSlug}`);
+      }
+      return {
+        slug: q.titleSlug,
+        frontendId: q.questionFrontendId || q.questionId,
+        title: q.title,
+        difficulty: q.difficulty || "Medium",
+        topicTags: Array.isArray(q.topicTags) ? q.topicTags.map((t) => t.name) : [],
+        url: `https://leetcode.com/problems/${q.titleSlug}/`
+      };
+    } catch (error) {
+      console.warn(`[LeetRecall] Failed to fetch GraphQL details for "${cleanSlug}":`, error);
+      const fallbackTitle = cleanSlug.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+      return {
+        slug: cleanSlug,
+        frontendId: "?",
+        title: fallbackTitle,
+        difficulty: "Medium",
+        topicTags: [],
+        url: `https://leetcode.com/problems/${cleanSlug}/`
+      };
+    }
+  }
+  async function fetchUserRecentSubmissions(username, limit = 30) {
+    if (!username) return [];
+    const query = `
+    query recentAcSubmissions($username: String!, $limit: Int!) {
+      recentAcSubmissionList(username: $username, limit: $limit) {
+        id
+        title
+        titleSlug
+        timestamp
+      }
+    }
+  `;
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          query,
+          variables: { username: username.trim(), limit }
+        })
+      });
+      if (!response.ok) return [];
+      const json = await response.json();
+      const list = json?.data?.recentAcSubmissionList;
+      if (!Array.isArray(list)) return [];
+      return list.map((item) => {
+        const ts = parseInt(item.timestamp, 10);
+        return {
+          id: item.id,
+          title: item.title,
+          slug: item.titleSlug,
+          timestamp: ts,
+          date: !isNaN(ts) ? new Date(ts * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+        };
+      });
+    } catch (err) {
+      console.warn("[LeetRecall] Could not fetch user recent submissions:", err);
+      return [];
+    }
   }
 
   // src/core/storage.js
@@ -329,6 +473,7 @@
     notes = "",
     submissionMeta = null,
     problemDetails = null,
+    pastSolveDates = null,
     baseDate = /* @__PURE__ */ new Date()
   }) {
     if (!slug) throw new Error("Cannot log review without problem slug");
@@ -371,6 +516,13 @@
     if (notes) {
       problem.notes = notes;
     }
+    if (pastSolveDates && Array.isArray(pastSolveDates)) {
+      const combined = Array.from(/* @__PURE__ */ new Set([...problem.pastSolveDates || [], ...pastSolveDates, baseDate.toISOString()]));
+      problem.pastSolveDates = combined;
+    } else {
+      const combined = Array.from(/* @__PURE__ */ new Set([...problem.pastSolveDates || [], baseDate.toISOString()]));
+      problem.pastSolveDates = combined;
+    }
     if (submissionMeta) {
       if (!Array.isArray(problem.submissions)) problem.submissions = [];
       problem.submissions.push({
@@ -388,6 +540,57 @@
     });
     await setToStorage(STORAGE_KEYS.REVIEWS, history);
     return { problem, reviewEntry, srsUpdate };
+  }
+  async function syncUserHistory(username) {
+    if (!username) throw new Error("Username is required for history sync");
+    const cleanUsername = username.trim();
+    const recent = await fetchUserRecentSubmissions(cleanUsername, 50);
+    if (!recent || recent.length === 0) {
+      return { syncedCount: 0, problems: [] };
+    }
+    const settings = await getSettings();
+    const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
+    const grouped = /* @__PURE__ */ new Map();
+    for (const item of recent) {
+      if (!item.slug) continue;
+      const slug = item.slug.toLowerCase();
+      if (!grouped.has(slug)) {
+        grouped.set(slug, {
+          title: item.title,
+          dates: []
+        });
+      }
+      grouped.get(slug).dates.push(item.date);
+    }
+    const updatedList = [];
+    for (const [slug, { title, dates }] of grouped.entries()) {
+      let existing = await getProblem(slug);
+      let problemMeta = null;
+      if (!existing) {
+        try {
+          problemMeta = await fetchProblemDetails(slug);
+        } catch {
+          problemMeta = { slug, title: title || slug, difficulty: "Medium" };
+        }
+      }
+      const allDates = Array.from(/* @__PURE__ */ new Set([...existing?.pastSolveDates || [], ...dates]));
+      const srsState = reconstructScheduleFromHistory(allDates, settings, defaultRating);
+      const problemToSave = {
+        ...existing || {},
+        slug,
+        title: existing?.title || problemMeta?.title || title || slug,
+        frontendId: existing?.frontendId || problemMeta?.frontendId || "?",
+        difficulty: existing?.difficulty || problemMeta?.difficulty || "Medium",
+        topicTags: existing?.topicTags || problemMeta?.topicTags || [],
+        url: existing?.url || problemMeta?.url || `https://leetcode.com/problems/${slug}/`,
+        pastSolveDates: allDates,
+        ...srsState
+      };
+      await saveProblem(problemToSave);
+      updatedList.push(problemToSave);
+    }
+    await saveSettings({ leetcodeUsername: cleanUsername });
+    return { syncedCount: updatedList.length, problems: updatedList };
   }
   async function getStats(referenceDate = /* @__PURE__ */ new Date()) {
     const problems = await getAllProblemsList();
@@ -474,79 +677,6 @@
     }
   }
 
-  // src/core/leetcode.js
-  var LEETCODE_GRAPHQL_ENDPOINT = "https://leetcode.com/graphql/";
-  var QUESTION_DETAIL_QUERY = `
-query getQuestionDetail($titleSlug: String!) {
-  question(titleSlug: $titleSlug) {
-    questionId
-    questionFrontendId
-    title
-    titleSlug
-    difficulty
-    topicTags {
-      name
-      slug
-    }
-  }
-}
-`;
-  function parseSlugFromUrl(input) {
-    if (!input) return "";
-    const trimmed = input.trim();
-    const match = trimmed.match(/problems\/([a-zA-Z0-9-]+)/);
-    if (match && match[1]) {
-      return match[1].toLowerCase();
-    }
-    return trimmed.replace(/^https?:\/\/[^/]+\//, "").replace(/^\/?problems\/?/, "").replace(/\/.*$/, "").toLowerCase();
-  }
-  async function fetchProblemDetails(slug) {
-    const cleanSlug = parseSlugFromUrl(slug);
-    if (!cleanSlug) {
-      throw new Error("Invalid problem slug");
-    }
-    try {
-      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "application/json"
-        },
-        body: JSON.stringify({
-          query: QUESTION_DETAIL_QUERY,
-          variables: { titleSlug: cleanSlug }
-        })
-      });
-      if (!response.ok) {
-        throw new Error(`GraphQL request failed with HTTP ${response.status}`);
-      }
-      const json = await response.json();
-      const q = json?.data?.question;
-      if (!q || !q.title) {
-        throw new Error(`Problem not found for slug: ${cleanSlug}`);
-      }
-      return {
-        slug: q.titleSlug,
-        frontendId: q.questionFrontendId || q.questionId,
-        title: q.title,
-        difficulty: q.difficulty || "Medium",
-        topicTags: Array.isArray(q.topicTags) ? q.topicTags.map((t) => t.name) : [],
-        url: `https://leetcode.com/problems/${q.titleSlug}/`
-      };
-    } catch (error) {
-      console.warn(`[LeetRecall] Failed to fetch GraphQL details for "${cleanSlug}":`, error);
-      const fallbackTitle = cleanSlug.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
-      return {
-        slug: cleanSlug,
-        frontendId: "?",
-        title: fallbackTitle,
-        difficulty: "Medium",
-        topicTags: [],
-        url: `https://leetcode.com/problems/${cleanSlug}/`
-      };
-    }
-  }
-
   // src/popup/popup.js
   var currentSettings = null;
   var allProblemsCache = [];
@@ -556,6 +686,7 @@ query getQuestionDetail($titleSlug: String!) {
     currentSettings = await getSettings();
     initPixelTabs();
     initNewQuestForm();
+    initHistorySync();
     initArchiveControls();
     initConfigTab();
     await refreshHudAndViews();
@@ -635,6 +766,12 @@ query getQuestionDetail($titleSlug: String!) {
         <span class="quest-due-tag ${dueCategory}">\u2605 ${escapeHtml(dueText).toUpperCase()}</span>
         <span>STAGE #${(p.repetitions || 0) + 1} \u2022 LAST: ${p.interval || 0}d</span>
       </div>
+
+      ${p.pastSolveDates && p.pastSolveDates.length ? `
+        <div style="font-size:11px;color:#f1fa8c;margin-bottom:6px;font-family:'VT323',monospace;letter-spacing:1px;">
+          \u{1F4C5} SOLVED ${p.pastSolveDates.length}X (${p.pastSolveDates.slice(-3).map((d) => formatDate(d)).join(", ")})
+        </div>
+      ` : ""}
 
       ${p.notes ? `<div style="font-size:12px;color:#a9b1d6;font-style:italic;">&gt; ${escapeHtml(p.notes)}</div>` : ""}
 
@@ -716,6 +853,11 @@ query getQuestionDetail($titleSlug: String!) {
         <span class="quest-due-tag ${dueCategory}">NEXT: ${escapeHtml(dueText).toUpperCase()}</span>
         <span>INTERVAL: ${p.interval || 0}d \u2022 REPS: ${p.repetitions || 0}</span>
       </div>
+      ${p.pastSolveDates && p.pastSolveDates.length ? `
+        <div style="font-size:11px;color:#f1fa8c;margin-top:2px;font-family:'VT323',monospace;letter-spacing:1px;">
+          \u{1F4C5} SOLVED: ${p.pastSolveDates.length}X (${p.pastSolveDates.slice(-2).map((d) => formatDate(d)).join(", ")})
+        </div>
+      ` : ""}
       ${p.notes ? `<div style="font-size:12px;color:#a9b1d6;font-style:italic;">&gt; ${escapeHtml(p.notes)}</div>` : ""}
     `;
       container.appendChild(row);
@@ -808,6 +950,53 @@ query getQuestionDetail($titleSlug: String!) {
       await refreshHudAndViews();
     });
   }
+  function initHistorySync() {
+    const userInput = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("sync-username-input")
+    );
+    const syncBtn = document.getElementById("btn-sync-history");
+    const statusEl = document.getElementById("sync-status-msg");
+    if (userInput && currentSettings?.leetcodeUsername) {
+      userInput.value = currentSettings.leetcodeUsername;
+    }
+    syncBtn?.addEventListener("click", async () => {
+      const username = userInput?.value.trim();
+      if (!username) {
+        if (statusEl) {
+          statusEl.style.display = "block";
+          statusEl.style.color = "#ff5555";
+          statusEl.textContent = "ENTER USERNAME FIRST";
+        }
+        return;
+      }
+      syncBtn.textContent = "...";
+      syncBtn.setAttribute("disabled", "true");
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.style.color = "#8be9fd";
+        statusEl.textContent = "SYNCING RECENT SOLVES...";
+      }
+      try {
+        const result = await syncUserHistory(username);
+        if (statusEl) {
+          statusEl.style.display = "block";
+          statusEl.style.color = "#50fa7b";
+          statusEl.textContent = `\u2605 SYNCED ${result.syncedCount} PROBLEMS! \u2605`;
+        }
+        await refreshHudAndViews();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.style.display = "block";
+          statusEl.style.color = "#ff5555";
+          statusEl.textContent = `SYNC FAILED: ${err.message || "TRY AGAIN"}`;
+        }
+      } finally {
+        syncBtn.textContent = "SYNC";
+        syncBtn.removeAttribute("disabled");
+      }
+    });
+  }
   async function renderStatsView() {
     const problems = await getAllProblemsList();
     const stats = await getStats();
@@ -855,6 +1044,14 @@ query getQuestionDetail($titleSlug: String!) {
       /** @type {HTMLInputElement} */
       document.getElementById("cfg-stages")
     );
+    const autoScheduleCheck = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-auto-schedule")
+    );
+    const defaultRatingSelect = (
+      /** @type {HTMLSelectElement} */
+      document.getElementById("cfg-default-rating")
+    );
     const autoPromptCheck = (
       /** @type {HTMLInputElement} */
       document.getElementById("cfg-autoprompt")
@@ -872,6 +1069,8 @@ query getQuestionDetail($titleSlug: String!) {
     algoSelect?.addEventListener("change", updateStagesVisibility);
     algoSelect.value = currentSettings?.algorithm || "sm2";
     stagesInput.value = (currentSettings?.leitnerStages || [1, 3, 7, 14, 30, 60]).join(", ");
+    if (autoScheduleCheck) autoScheduleCheck.checked = currentSettings?.autoScheduleDefault !== false;
+    if (defaultRatingSelect) defaultRatingSelect.value = String(currentSettings?.defaultRecallRating || 3);
     autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
     reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
     updateStagesVisibility();
@@ -880,6 +1079,8 @@ query getQuestionDetail($titleSlug: String!) {
       const newSettings = {
         algorithm: algoSelect.value,
         leitnerStages: rawStages.length ? rawStages : [1, 3, 7, 14, 30, 60],
+        autoScheduleDefault: autoScheduleCheck ? autoScheduleCheck.checked : true,
+        defaultRecallRating: defaultRatingSelect ? parseInt(defaultRatingSelect.value, 10) : 3,
         autoPromptOnSolve: autoPromptCheck.checked,
         dailyReminderEnabled: reminderCheck.checked
       };

@@ -155,3 +155,161 @@ export function extractProblemFromDOM() {
     url: `https://leetcode.com/problems/${pathSlug}/`
   };
 }
+
+/**
+ * Fetches submission history for a specific problem (when session cookie is present)
+ * @param {string} slug - Problem title slug
+ * @returns {Promise<Array<Object>>} List of accepted submissions with timestamps and dates
+ */
+export async function fetchProblemSubmissionHistory(slug) {
+  const cleanSlug = parseSlugFromUrl(slug);
+  if (!cleanSlug) return [];
+
+  const query = `
+    query submissionList($offset: Int!, $limit: Int!, $questionSlug: String!) {
+      submissionList(offset: $offset, limit: $limit, questionSlug: $questionSlug) {
+        submissions {
+          id
+          statusDisplay
+          lang
+          runtime
+          timestamp
+          url
+          memory
+        }
+      }
+    }
+  `;
+
+  try {
+    const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      credentials: 'include',
+      body: JSON.stringify({
+        query,
+        variables: { questionSlug: cleanSlug, offset: 0, limit: 30 }
+      })
+    });
+
+    if (!response.ok) return [];
+    const json = await response.json();
+    const subs = json?.data?.submissionList?.submissions;
+    if (!Array.isArray(subs)) return [];
+
+    return subs
+      .filter(s => s && s.statusDisplay === 'Accepted')
+      .map(s => {
+        const ts = parseInt(s.timestamp, 10);
+        return {
+          id: s.id,
+          timestamp: ts,
+          date: !isNaN(ts) ? new Date(ts * 1000).toISOString() : new Date().toISOString(),
+          runtime: s.runtime || '',
+          memory: s.memory || '',
+          lang: s.lang || ''
+        };
+      })
+      .sort((a, b) => a.timestamp - b.timestamp);
+  } catch (err) {
+    console.warn('[LeetRecall] Could not fetch problem submission history:', err);
+    return [];
+  }
+}
+
+/**
+ * Fetches recent accepted submissions for a public LeetCode user profile
+ * @param {string} username - LeetCode username
+ * @param {number} limit - Number of submissions to fetch (default 30)
+ * @returns {Promise<Array<Object>>}
+ */
+export async function fetchUserRecentSubmissions(username, limit = 30) {
+  if (!username) return [];
+
+  const query = `
+    query recentAcSubmissions($username: String!, $limit: Int!) {
+      recentAcSubmissionList(username: $username, limit: $limit) {
+        id
+        title
+        titleSlug
+        timestamp
+      }
+    }
+  `;
+
+  try {
+    const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        query,
+        variables: { username: username.trim(), limit }
+      })
+    });
+
+    if (!response.ok) return [];
+    const json = await response.json();
+    const list = json?.data?.recentAcSubmissionList;
+    if (!Array.isArray(list)) return [];
+
+    return list.map(item => {
+      const ts = parseInt(item.timestamp, 10);
+      return {
+        id: item.id,
+        title: item.title,
+        slug: item.titleSlug,
+        timestamp: ts,
+        date: !isNaN(ts) ? new Date(ts * 1000).toISOString() : new Date().toISOString()
+      };
+    });
+  } catch (err) {
+    console.warn('[LeetRecall] Could not fetch user recent submissions:', err);
+    return [];
+  }
+}
+
+/**
+ * Detects current logged-in user on LeetCode
+ */
+export async function fetchCurrentUserInfo() {
+  const query = `
+    query globalData {
+      userStatus {
+        isSignedIn
+        username
+        userSlug
+      }
+    }
+  `;
+
+  try {
+    const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      credentials: 'include',
+      body: JSON.stringify({ query })
+    });
+
+    if (!response.ok) return null;
+    const json = await response.json();
+    const status = json?.data?.userStatus;
+    if (status && status.isSignedIn && status.username) {
+      return {
+        username: status.username,
+        userSlug: status.userSlug
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

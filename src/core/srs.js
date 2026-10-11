@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
   dailyReminderEnabled: true,
   dailyReminderHour: 9, // 9:00 AM
   autoPromptOnSolve: true,
+  autoScheduleDefault: true, // Automatically mark as default difficulty without prompting
+  defaultRecallRating: RECALL_RATINGS.GOOD, // Default recall difficulty (3 = Good)
+  leetcodeUsername: '',
   theme: 'dark',
   targetDailyReviews: 5
 };
@@ -195,4 +198,33 @@ export function formatIntervalDays(days) {
   if (days < 30) return `${days}d`;
   const months = Math.round((days / 30) * 10) / 10;
   return `${months}mo`;
+}
+
+/**
+ * Reconstructs spaced repetition schedule from historical solve timestamps
+ * @param {Array<string|number|Date>} pastDates - Array of historical solve dates
+ * @param {Object} settings - User settings
+ * @param {number} defaultRating - Default recall rating (defaults to GOOD)
+ * @returns {Object} Final SRS state
+ */
+export function reconstructScheduleFromHistory(pastDates = [], settings = DEFAULT_SETTINGS, defaultRating = RECALL_RATINGS.GOOD) {
+  if (!pastDates || pastDates.length === 0) {
+    return calculateNextReview({}, defaultRating, settings);
+  }
+
+  const sortedDates = pastDates
+    .map(d => new Date(d))
+    .filter(d => !isNaN(d.getTime()))
+    .sort((a, b) => a.getTime() - b.getTime());
+
+  if (sortedDates.length === 0) {
+    return calculateNextReview({}, defaultRating, settings);
+  }
+
+  let currentState = {};
+  for (const date of sortedDates) {
+    currentState = calculateNextReview(currentState, defaultRating, settings, date);
+  }
+
+  return currentState;
 }

@@ -3,10 +3,10 @@
  * Intercepts LeetCode solved events and displays retro 8-bit Quest Cleared modal
  */
 
-import { fetchProblemDetails, parseSlugFromUrl, extractProblemFromDOM } from '../core/leetcode.js';
-import { getProblem, logReview, getSettings } from '../core/storage.js';
+import { fetchProblemDetails, parseSlugFromUrl, extractProblemFromDOM, fetchProblemSubmissionHistory, fetchCurrentUserInfo } from '../core/leetcode.js';
+import { getProblem, logReview, getSettings, saveSettings } from '../core/storage.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
-import { isDue, formatRelative } from '../core/dateUtils.js';
+import { isDue, formatRelative, formatDate } from '../core/dateUtils.js';
 
 let lastProcessedSubmissionTime = 0;
 let currentModalOverlay = null;
@@ -111,19 +111,71 @@ async function handleAcceptedSubmission(submissionDetails) {
     problemMeta = extractProblemFromDOM() || { slug, title: slug, difficulty: 'Medium' };
   }
 
+  // 1. Fetch historical solve dates for this problem
+  let pastSolves = [];
+  try {
+    pastSolves = await fetchProblemSubmissionHistory(slug);
+  } catch {
+    // Ignore if unauthenticated
+  }
+  const pastDates = pastSolves.map(s => s.date);
+
+  // 2. Auto-detect username if signed in
+  try {
+    const userInfo = await fetchCurrentUserInfo();
+    if (userInfo?.username && !settings.leetcodeUsername) {
+      await saveSettings({ leetcodeUsername: userInfo.username });
+    }
+  } catch {
+    // Ignore
+  }
+
   const existingRecord = await getProblem(slug);
-  showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings);
+
+  // 3. If autoScheduleDefault is enabled (default), save automatically without asking
+  if (settings.autoScheduleDefault !== false) {
+    const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
+    const ratingLabels = { 1: 'AGAIN', 2: 'HARD', 3: 'GOOD', 4: 'EASY' };
+    const label = ratingLabels[defaultRating] || 'GOOD';
+
+    try {
+      const { srsUpdate } = await logReview({
+        slug: problemMeta.slug,
+        rating: defaultRating,
+        submissionMeta: submissionDetails,
+        problemDetails: problemMeta,
+        pastSolveDates: pastDates
+      });
+
+      updateFloatingWidget();
+
+      const solveCountStr = pastDates.length > 1 ? ` (${pastDates.length}X SOLVED)` : '';
+      showPixelToastWithAction(
+        `★ #${problemMeta.frontendId} AUTO-LOGGED [${label}]${solveCountStr} • NEXT: ${srsUpdate.interval}d ★`,
+        'EDIT',
+        () => {
+          showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates);
+        }
+      );
+    } catch (err) {
+      console.error('[LeetRecall] Auto-save review failed:', err);
+    }
+    return;
+  }
+
+  // Otherwise, if autoScheduleDefault is turned OFF in settings, show interactive prompt
+  showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates);
 }
 
 // 5. Render Pixel Art Quest Cleared Modal
-async function showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings) {
+async function showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates = []) {
   if (currentModalOverlay) {
     currentModalOverlay.remove();
     currentModalOverlay = null;
   }
 
   const previews = getSchedulePreview(existingRecord || {}, settings);
-  let selectedRating = RECALL_RATINGS.GOOD;
+  let selectedRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
   let autoSaveSeconds = 15;
   let autoSaveInterval = null;
 
@@ -136,6 +188,10 @@ async function showCelebratoryModal(problemMeta, existingRecord, submissionDetai
   const runtimeText = submissionDetails?.runtime ? `TIME: ${submissionDetails.runtime}` : '';
   const memoryText = submissionDetails?.memory ? `MEM: ${submissionDetails.memory}` : '';
   const statsLine = [runtimeText, memoryText].filter(Boolean).join(' • ');
+
+  const historyDatesStr = (pastDates && pastDates.length)
+    ? `SOLVED ${pastDates.length}X: ${pastDates.slice(-3).map(d => formatDate(d)).join(', ')}`
+    : '';
 
   overlay.innerHTML = `
     <div class="leetrepeat-modal">
@@ -154,24 +210,25 @@ async function showCelebratoryModal(problemMeta, existingRecord, submissionDetai
             <span class="diff-badge ${diffClass}">[${monsterTier}]</span>
           </div>
           ${statsLine ? `<div class="leetrepeat-stats-row">${escapeHtml(statsLine)}</div>` : ''}
+          ${historyDatesStr ? `<div class="leetrepeat-stats-row" style="color:#f1fa8c;">📅 ${escapeHtml(historyDatesStr)}</div>` : ''}
         </div>
 
         <div>
           <div class="leetrepeat-section-label">SELECT RECALL DIFFICULTY:</div>
           <div class="leetrepeat-ratings-grid">
-            <button class="lr-rating-btn rating-1" data-rating="1">
+            <button class="lr-rating-btn rating-1 ${selectedRating === 1 ? 'active' : ''}" data-rating="1">
               <span>💀 AGAIN</span>
               <span class="rating-interval">${previews[1]?.label || '1d'}</span>
             </button>
-            <button class="lr-rating-btn rating-2" data-rating="2">
+            <button class="lr-rating-btn rating-2 ${selectedRating === 2 ? 'active' : ''}" data-rating="2">
               <span>⚔️ HARD</span>
               <span class="rating-interval">${previews[2]?.label || '2d'}</span>
             </button>
-            <button class="lr-rating-btn rating-3 active" data-rating="3">
+            <button class="lr-rating-btn rating-3 ${selectedRating === 3 ? 'active' : ''}" data-rating="3">
               <span>🛡️ GOOD</span>
               <span class="rating-interval">${previews[3]?.label || '4d'}</span>
             </button>
-            <button class="lr-rating-btn rating-4" data-rating="4">
+            <button class="lr-rating-btn rating-4 ${selectedRating === 4 ? 'active' : ''}" data-rating="4">
               <span>⭐ EASY</span>
               <span class="rating-interval">${previews[4]?.label || '8d'}</span>
             </button>
@@ -379,6 +436,7 @@ async function toggleWidgetPopover() {
     ${record ? `
       <div style="font-size:13px;color:#8be9fd;margin-bottom:10px;background:#1f1b2e;padding:6px 8px;border:1px solid #473e63;">
         <div>INTERVAL: <b>${record.interval || 0}d</b> • STAGE: <b>#${record.repetitions || 0}</b></div>
+        ${record.pastSolveDates && record.pastSolveDates.length ? `<div style="margin-top:4px;color:#f1fa8c;font-size:12px;">📅 SOLVED: <b>${record.pastSolveDates.length}X</b> (${record.pastSolveDates.slice(-2).map(d => formatDate(d)).join(', ')})</div>` : ''}
         ${record.notes ? `<div style="margin-top:4px;color:#e0dcf0;">&gt; "${escapeHtml(record.notes)}"</div>` : ''}
       </div>
     ` : ''}
@@ -443,7 +501,7 @@ async function toggleWidgetPopover() {
   });
 }
 
-// 8. Helper Toast
+// 8. Helper Toasts
 function showPixelToast(message) {
   const toast = document.createElement('div');
   toast.className = 'leetrepeat-toast';
@@ -453,6 +511,42 @@ function showPixelToast(message) {
     toast.style.opacity = '0';
     setTimeout(() => toast.remove(), 200);
   }, 3000);
+}
+
+function showPixelToastWithAction(message, actionLabel, onAction) {
+  const toast = document.createElement('div');
+  toast.className = 'leetrepeat-toast';
+  toast.style.display = 'flex';
+  toast.style.alignItems = 'center';
+  toast.style.gap = '12px';
+
+  const textSpan = document.createElement('span');
+  textSpan.textContent = message;
+  toast.appendChild(textSpan);
+
+  if (actionLabel && onAction) {
+    const actionBtn = document.createElement('button');
+    actionBtn.className = 'lr-btn lr-btn-secondary';
+    actionBtn.style.padding = '4px 8px';
+    actionBtn.style.fontSize = '8px';
+    actionBtn.style.color = '#50fa7b';
+    actionBtn.style.borderColor = '#50fa7b';
+    actionBtn.textContent = actionLabel;
+    actionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toast.remove();
+      onAction();
+    });
+    toast.appendChild(actionBtn);
+  }
+
+  appendToPage(toast);
+  setTimeout(() => {
+    if (toast.parentElement) {
+      toast.style.opacity = '0';
+      setTimeout(() => toast.remove(), 250);
+    }
+  }, 5000);
 }
 
 function escapeHtml(str) {

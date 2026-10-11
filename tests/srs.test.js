@@ -5,6 +5,7 @@ import {
   calculateSM2Review,
   calculateLeitnerReview,
   getSchedulePreview,
+  reconstructScheduleFromHistory,
   RECALL_RATINGS,
   DEFAULT_SETTINGS
 } from '../src/core/srs.js';
@@ -105,3 +106,17 @@ test('Schedule preview returns all 4 options with days and labels', () => {
   assert(previews[RECALL_RATINGS.GOOD].days > previews[RECALL_RATINGS.HARD].days);
   assert(previews[RECALL_RATINGS.EASY].days > previews[RECALL_RATINGS.GOOD].days);
 });
+
+test('reconstructScheduleFromHistory: builds progressive SRS state from historical timestamps', () => {
+  const dates = [
+    '2026-09-01T10:00:00Z',
+    '2026-09-05T10:00:00Z',
+    '2026-09-20T10:00:00Z'
+  ];
+
+  const state = reconstructScheduleFromHistory(dates, DEFAULT_SETTINGS, RECALL_RATINGS.GOOD);
+  assert.equal(state.repetitions, 3);
+  assert(state.interval >= 10);
+  assert(new Date(state.nextReviewDate).getTime() > new Date('2026-09-20T10:00:00Z').getTime());
+});
+

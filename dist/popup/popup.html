@@ -150,6 +150,17 @@
             ★ ENROLL IN QUEST LOG ★
           </button>
         </form>
+
+        <!-- LeetCode History Sync Box -->
+        <div class="pixel-card" style="margin-top: 14px; border-color: #bd93f9;">
+          <div class="pixel-card-header" style="color: #bd93f9;">★ SYNC LEETCODE HISTORY ★</div>
+          <p class="pixel-sub-msg" style="margin-bottom: 8px;">Auto-fetch your accepted problems & past solve dates from your LeetCode profile:</p>
+          <div class="pixel-input-group">
+            <input type="text" id="sync-username-input" class="pixel-input" placeholder="LeetCode username..." autocomplete="off">
+            <button type="button" id="btn-sync-history" class="pixel-btn-action" style="background: #bd93f9; color: #000;">SYNC</button>
+          </div>
+          <div id="sync-status-msg" style="margin-top: 6px; font-size: 8px; font-family: 'Press Start 2P', monospace; display: none;"></div>
+        </div>
       </section>
 
       <!-- TAB 4: STATS -->
@@ -224,10 +235,27 @@
         </div>
 
         <div class="pixel-card" style="margin-top: 10px;">
+          <div class="pixel-card-header">AUTO-SCHEDULING PREFERENCES</div>
+          <label class="pixel-checkbox-row">
+            <input type="checkbox" id="cfg-auto-schedule" class="pixel-checkbox" checked>
+            <span>AUTO-SCHEDULE ON SOLVE (NO MODAL POPUP)</span>
+          </label>
+          <div class="config-field" style="margin-top: 8px;">
+            <label class="pixel-label">DEFAULT DIFFICULTY WHEN AUTO-SCHEDULED</label>
+            <select id="cfg-default-rating" class="pixel-select">
+              <option value="1">💀 AGAIN (1 day)</option>
+              <option value="2">⚔️ HARD (2 days)</option>
+              <option value="3" selected>🛡️ GOOD (4 days - Default)</option>
+              <option value="4">⭐ EASY (8 days)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="pixel-card" style="margin-top: 10px;">
           <div class="pixel-card-header">NOTIFICATIONS & IN-PAGE UI</div>
           <label class="pixel-checkbox-row">
             <input type="checkbox" id="cfg-autoprompt" class="pixel-checkbox" checked>
-            <span>AUTO-POPUP UPON LEETCODE "ACCEPTED"</span>
+            <span>SHOW QUEST NOTIFICATIONS & TOASTS</span>
           </label>
           <label class="pixel-checkbox-row" style="margin-top: 8px;">
             <input type="checkbox" id="cfg-reminders" class="pixel-checkbox" checked>

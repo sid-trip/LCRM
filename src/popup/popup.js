@@ -11,11 +11,12 @@ import {
   getStats,
   exportData,
   importData,
-  clearAllData
+  clearAllData,
+  syncUserHistory
 } from '../core/storage.js';
 import { fetchProblemDetails, parseSlugFromUrl } from '../core/leetcode.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
-import { formatRelative, getDueCategory, getForecast } from '../core/dateUtils.js';
+import { formatRelative, formatDate, getDueCategory, getForecast } from '../core/dateUtils.js';
 
 let currentSettings = null;
 let allProblemsCache = [];
@@ -26,6 +27,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   currentSettings = await getSettings();
   initPixelTabs();
   initNewQuestForm();
+  initHistorySync();
   initArchiveControls();
   initConfigTab();
   await refreshHudAndViews();
@@ -127,6 +129,12 @@ async function renderDueQuests() {
         <span>STAGE #${(p.repetitions || 0) + 1} • LAST: ${p.interval || 0}d</span>
       </div>
 
+      ${p.pastSolveDates && p.pastSolveDates.length ? `
+        <div style="font-size:11px;color:#f1fa8c;margin-bottom:6px;font-family:'VT323',monospace;letter-spacing:1px;">
+          📅 SOLVED ${p.pastSolveDates.length}X (${p.pastSolveDates.slice(-3).map(d => formatDate(d)).join(', ')})
+        </div>
+      ` : ''}
+
       ${p.notes ? `<div style="font-size:12px;color:#a9b1d6;font-style:italic;">&gt; ${escapeHtml(p.notes)}</div>` : ''}
 
       <div class="quest-actions-grid">
@@ -219,6 +227,11 @@ async function renderArchiveList() {
         <span class="quest-due-tag ${dueCategory}">NEXT: ${escapeHtml(dueText).toUpperCase()}</span>
         <span>INTERVAL: ${p.interval || 0}d • REPS: ${p.repetitions || 0}</span>
       </div>
+      ${p.pastSolveDates && p.pastSolveDates.length ? `
+        <div style="font-size:11px;color:#f1fa8c;margin-top:2px;font-family:'VT323',monospace;letter-spacing:1px;">
+          📅 SOLVED: ${p.pastSolveDates.length}X (${p.pastSolveDates.slice(-2).map(d => formatDate(d)).join(', ')})
+        </div>
+      ` : ''}
       ${p.notes ? `<div style="font-size:12px;color:#a9b1d6;font-style:italic;">&gt; ${escapeHtml(p.notes)}</div>` : ''}
     `;
     container.appendChild(row);
@@ -319,6 +332,56 @@ function initNewQuestForm() {
   });
 }
 
+// 5b. History Sync (Tab 3)
+function initHistorySync() {
+  const userInput = /** @type {HTMLInputElement} */ (document.getElementById('sync-username-input'));
+  const syncBtn = document.getElementById('btn-sync-history');
+  const statusEl = document.getElementById('sync-status-msg');
+
+  if (userInput && currentSettings?.leetcodeUsername) {
+    userInput.value = currentSettings.leetcodeUsername;
+  }
+
+  syncBtn?.addEventListener('click', async () => {
+    const username = userInput?.value.trim();
+    if (!username) {
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.style.color = '#ff5555';
+        statusEl.textContent = 'ENTER USERNAME FIRST';
+      }
+      return;
+    }
+
+    syncBtn.textContent = '...';
+    syncBtn.setAttribute('disabled', 'true');
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.style.color = '#8be9fd';
+      statusEl.textContent = 'SYNCING RECENT SOLVES...';
+    }
+
+    try {
+      const result = await syncUserHistory(username);
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.style.color = '#50fa7b';
+        statusEl.textContent = `★ SYNCED ${result.syncedCount} PROBLEMS! ★`;
+      }
+      await refreshHudAndViews();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.style.color = '#ff5555';
+        statusEl.textContent = `SYNC FAILED: ${err.message || 'TRY AGAIN'}`;
+      }
+    } finally {
+      syncBtn.textContent = 'SYNC';
+      syncBtn.removeAttribute('disabled');
+    }
+  });
+}
+
 // 6. Stats & Arcade Counter (Tab 4)
 async function renderStatsView() {
   const problems = await getAllProblemsList();
@@ -374,6 +437,8 @@ function initConfigTab() {
   const algoSelect = /** @type {HTMLSelectElement} */ (document.getElementById('cfg-algorithm'));
   const stagesGroup = document.getElementById('cfg-leitner-group');
   const stagesInput = /** @type {HTMLInputElement} */ (document.getElementById('cfg-stages'));
+  const autoScheduleCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-auto-schedule'));
+  const defaultRatingSelect = /** @type {HTMLSelectElement} */ (document.getElementById('cfg-default-rating'));
   const autoPromptCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-autoprompt'));
   const reminderCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-reminders'));
   const saveBtn = document.getElementById('cfg-btn-save');
@@ -389,6 +454,8 @@ function initConfigTab() {
   // Load existing settings into fields
   algoSelect.value = currentSettings?.algorithm || 'sm2';
   stagesInput.value = (currentSettings?.leitnerStages || [1, 3, 7, 14, 30, 60]).join(', ');
+  if (autoScheduleCheck) autoScheduleCheck.checked = currentSettings?.autoScheduleDefault !== false;
+  if (defaultRatingSelect) defaultRatingSelect.value = String(currentSettings?.defaultRecallRating || 3);
   autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
   reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
   updateStagesVisibility();
@@ -398,6 +465,8 @@ function initConfigTab() {
     const newSettings = {
       algorithm: algoSelect.value,
       leitnerStages: rawStages.length ? rawStages : [1, 3, 7, 14, 30, 60],
+      autoScheduleDefault: autoScheduleCheck ? autoScheduleCheck.checked : true,
+      defaultRecallRating: defaultRatingSelect ? parseInt(defaultRatingSelect.value, 10) : 3,
       autoPromptOnSolve: autoPromptCheck.checked,
       dailyReminderEnabled: reminderCheck.checked
     };

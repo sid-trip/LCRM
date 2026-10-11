@@ -111,6 +111,91 @@ query getQuestionDetail($titleSlug: String!) {
       url: `https://leetcode.com/problems/${pathSlug}/`
     };
   }
+  async function fetchProblemSubmissionHistory(slug) {
+    const cleanSlug = parseSlugFromUrl(slug);
+    if (!cleanSlug) return [];
+    const query = `
+    query submissionList($offset: Int!, $limit: Int!, $questionSlug: String!) {
+      submissionList(offset: $offset, limit: $limit, questionSlug: $questionSlug) {
+        submissions {
+          id
+          statusDisplay
+          lang
+          runtime
+          timestamp
+          url
+          memory
+        }
+      }
+    }
+  `;
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          query,
+          variables: { questionSlug: cleanSlug, offset: 0, limit: 30 }
+        })
+      });
+      if (!response.ok) return [];
+      const json = await response.json();
+      const subs = json?.data?.submissionList?.submissions;
+      if (!Array.isArray(subs)) return [];
+      return subs.filter((s) => s && s.statusDisplay === "Accepted").map((s) => {
+        const ts = parseInt(s.timestamp, 10);
+        return {
+          id: s.id,
+          timestamp: ts,
+          date: !isNaN(ts) ? new Date(ts * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+          runtime: s.runtime || "",
+          memory: s.memory || "",
+          lang: s.lang || ""
+        };
+      }).sort((a, b) => a.timestamp - b.timestamp);
+    } catch (err) {
+      console.warn("[LeetRecall] Could not fetch problem submission history:", err);
+      return [];
+    }
+  }
+  async function fetchCurrentUserInfo() {
+    const query = `
+    query globalData {
+      userStatus {
+        isSignedIn
+        username
+        userSlug
+      }
+    }
+  `;
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        credentials: "include",
+        body: JSON.stringify({ query })
+      });
+      if (!response.ok) return null;
+      const json = await response.json();
+      const status = json?.data?.userStatus;
+      if (status && status.isSignedIn && status.username) {
+        return {
+          username: status.username,
+          userSlug: status.userSlug
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
 
   // src/core/srs.js
   var RECALL_RATINGS = {
@@ -132,6 +217,11 @@ query getQuestionDetail($titleSlug: String!) {
     dailyReminderHour: 9,
     // 9:00 AM
     autoPromptOnSolve: true,
+    autoScheduleDefault: true,
+    // Automatically mark as default difficulty without prompting
+    defaultRecallRating: RECALL_RATINGS.GOOD,
+    // Default recall difficulty (3 = Good)
+    leetcodeUsername: "",
     theme: "dark",
     targetDailyReviews: 5
   };
@@ -285,6 +375,15 @@ query getQuestionDetail($titleSlug: String!) {
     const months = Math.round(diffDays / 30);
     return `In ${months} month${months > 1 ? "s" : ""}`;
   }
+  function formatDate(dateString) {
+    if (!dateString) return "";
+    const d = new Date(dateString);
+    return d.toLocaleDateString(void 0, {
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
+  }
 
   // src/core/storage.js
   var STORAGE_KEYS = {
@@ -351,6 +450,12 @@ query getQuestionDetail($titleSlug: String!) {
     const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
     return { ...DEFAULT_SETTINGS, ...settings || {} };
   }
+  async function saveSettings(newSettings) {
+    const current = await getSettings();
+    const updated = { ...current, ...newSettings };
+    await setToStorage(STORAGE_KEYS.SETTINGS, updated);
+    return updated;
+  }
   async function getReviewHistory() {
     const history = await getFromStorage(STORAGE_KEYS.REVIEWS);
     return Array.isArray(history) ? history : [];
@@ -361,6 +466,7 @@ query getQuestionDetail($titleSlug: String!) {
     notes = "",
     submissionMeta = null,
     problemDetails = null,
+    pastSolveDates = null,
     baseDate = /* @__PURE__ */ new Date()
   }) {
     if (!slug) throw new Error("Cannot log review without problem slug");
@@ -402,6 +508,13 @@ query getQuestionDetail($titleSlug: String!) {
     problem.reviews.push(reviewEntry);
     if (notes) {
       problem.notes = notes;
+    }
+    if (pastSolveDates && Array.isArray(pastSolveDates)) {
+      const combined = Array.from(/* @__PURE__ */ new Set([...problem.pastSolveDates || [], ...pastSolveDates, baseDate.toISOString()]));
+      problem.pastSolveDates = combined;
+    } else {
+      const combined = Array.from(/* @__PURE__ */ new Set([...problem.pastSolveDates || [], baseDate.toISOString()]));
+      problem.pastSolveDates = combined;
     }
     if (submissionMeta) {
       if (!Array.isArray(problem.submissions)) problem.submissions = [];
@@ -516,16 +629,55 @@ query getQuestionDetail($titleSlug: String!) {
     } catch {
       problemMeta = extractProblemFromDOM() || { slug, title: slug, difficulty: "Medium" };
     }
+    let pastSolves = [];
+    try {
+      pastSolves = await fetchProblemSubmissionHistory(slug);
+    } catch {
+    }
+    const pastDates = pastSolves.map((s) => s.date);
+    try {
+      const userInfo = await fetchCurrentUserInfo();
+      if (userInfo?.username && !settings.leetcodeUsername) {
+        await saveSettings({ leetcodeUsername: userInfo.username });
+      }
+    } catch {
+    }
     const existingRecord = await getProblem(slug);
-    showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings);
+    if (settings.autoScheduleDefault !== false) {
+      const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
+      const ratingLabels = { 1: "AGAIN", 2: "HARD", 3: "GOOD", 4: "EASY" };
+      const label = ratingLabels[defaultRating] || "GOOD";
+      try {
+        const { srsUpdate } = await logReview({
+          slug: problemMeta.slug,
+          rating: defaultRating,
+          submissionMeta: submissionDetails,
+          problemDetails: problemMeta,
+          pastSolveDates: pastDates
+        });
+        updateFloatingWidget();
+        const solveCountStr = pastDates.length > 1 ? ` (${pastDates.length}X SOLVED)` : "";
+        showPixelToastWithAction(
+          `\u2605 #${problemMeta.frontendId} AUTO-LOGGED [${label}]${solveCountStr} \u2022 NEXT: ${srsUpdate.interval}d \u2605`,
+          "EDIT",
+          () => {
+            showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates);
+          }
+        );
+      } catch (err) {
+        console.error("[LeetRecall] Auto-save review failed:", err);
+      }
+      return;
+    }
+    showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates);
   }
-  async function showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings) {
+  async function showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates = []) {
     if (currentModalOverlay) {
       currentModalOverlay.remove();
       currentModalOverlay = null;
     }
     const previews = getSchedulePreview(existingRecord || {}, settings);
-    let selectedRating = RECALL_RATINGS.GOOD;
+    let selectedRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
     let autoSaveSeconds = 15;
     let autoSaveInterval = null;
     const overlay = document.createElement("div");
@@ -536,6 +688,7 @@ query getQuestionDetail($titleSlug: String!) {
     const runtimeText = submissionDetails?.runtime ? `TIME: ${submissionDetails.runtime}` : "";
     const memoryText = submissionDetails?.memory ? `MEM: ${submissionDetails.memory}` : "";
     const statsLine = [runtimeText, memoryText].filter(Boolean).join(" \u2022 ");
+    const historyDatesStr = pastDates && pastDates.length ? `SOLVED ${pastDates.length}X: ${pastDates.slice(-3).map((d) => formatDate(d)).join(", ")}` : "";
     overlay.innerHTML = `
     <div class="leetrepeat-modal">
       <div class="leetrepeat-modal-header">
@@ -553,24 +706,25 @@ query getQuestionDetail($titleSlug: String!) {
             <span class="diff-badge ${diffClass}">[${monsterTier}]</span>
           </div>
           ${statsLine ? `<div class="leetrepeat-stats-row">${escapeHtml(statsLine)}</div>` : ""}
+          ${historyDatesStr ? `<div class="leetrepeat-stats-row" style="color:#f1fa8c;">\u{1F4C5} ${escapeHtml(historyDatesStr)}</div>` : ""}
         </div>
 
         <div>
           <div class="leetrepeat-section-label">SELECT RECALL DIFFICULTY:</div>
           <div class="leetrepeat-ratings-grid">
-            <button class="lr-rating-btn rating-1" data-rating="1">
+            <button class="lr-rating-btn rating-1 ${selectedRating === 1 ? "active" : ""}" data-rating="1">
               <span>\u{1F480} AGAIN</span>
               <span class="rating-interval">${previews[1]?.label || "1d"}</span>
             </button>
-            <button class="lr-rating-btn rating-2" data-rating="2">
+            <button class="lr-rating-btn rating-2 ${selectedRating === 2 ? "active" : ""}" data-rating="2">
               <span>\u2694\uFE0F HARD</span>
               <span class="rating-interval">${previews[2]?.label || "2d"}</span>
             </button>
-            <button class="lr-rating-btn rating-3 active" data-rating="3">
+            <button class="lr-rating-btn rating-3 ${selectedRating === 3 ? "active" : ""}" data-rating="3">
               <span>\u{1F6E1}\uFE0F GOOD</span>
               <span class="rating-interval">${previews[3]?.label || "4d"}</span>
             </button>
-            <button class="lr-rating-btn rating-4" data-rating="4">
+            <button class="lr-rating-btn rating-4 ${selectedRating === 4 ? "active" : ""}" data-rating="4">
               <span>\u2B50 EASY</span>
               <span class="rating-interval">${previews[4]?.label || "8d"}</span>
             </button>
@@ -752,6 +906,7 @@ query getQuestionDetail($titleSlug: String!) {
     ${record ? `
       <div style="font-size:13px;color:#8be9fd;margin-bottom:10px;background:#1f1b2e;padding:6px 8px;border:1px solid #473e63;">
         <div>INTERVAL: <b>${record.interval || 0}d</b> \u2022 STAGE: <b>#${record.repetitions || 0}</b></div>
+        ${record.pastSolveDates && record.pastSolveDates.length ? `<div style="margin-top:4px;color:#f1fa8c;font-size:12px;">\u{1F4C5} SOLVED: <b>${record.pastSolveDates.length}X</b> (${record.pastSolveDates.slice(-2).map((d) => formatDate(d)).join(", ")})</div>` : ""}
         ${record.notes ? `<div style="margin-top:4px;color:#e0dcf0;">&gt; "${escapeHtml(record.notes)}"</div>` : ""}
       </div>
     ` : ""}
@@ -823,6 +978,38 @@ query getQuestionDetail($titleSlug: String!) {
       toast.style.opacity = "0";
       setTimeout(() => toast.remove(), 200);
     }, 3e3);
+  }
+  function showPixelToastWithAction(message, actionLabel, onAction) {
+    const toast = document.createElement("div");
+    toast.className = "leetrepeat-toast";
+    toast.style.display = "flex";
+    toast.style.alignItems = "center";
+    toast.style.gap = "12px";
+    const textSpan = document.createElement("span");
+    textSpan.textContent = message;
+    toast.appendChild(textSpan);
+    if (actionLabel && onAction) {
+      const actionBtn = document.createElement("button");
+      actionBtn.className = "lr-btn lr-btn-secondary";
+      actionBtn.style.padding = "4px 8px";
+      actionBtn.style.fontSize = "8px";
+      actionBtn.style.color = "#50fa7b";
+      actionBtn.style.borderColor = "#50fa7b";
+      actionBtn.textContent = actionLabel;
+      actionBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toast.remove();
+        onAction();
+      });
+      toast.appendChild(actionBtn);
+    }
+    appendToPage(toast);
+    setTimeout(() => {
+      if (toast.parentElement) {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 250);
+      }
+    }, 5e3);
   }
   function escapeHtml(str) {
     if (!str) return "";
