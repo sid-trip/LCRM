@@ -1,0 +1,825 @@
+(() => {
+  // src/core/leetcode.js
+  var LEETCODE_GRAPHQL_ENDPOINT = "https://leetcode.com/graphql/";
+  var QUESTION_DETAIL_QUERY = `
+query getQuestionDetail($titleSlug: String!) {
+  question(titleSlug: $titleSlug) {
+    questionId
+    questionFrontendId
+    title
+    titleSlug
+    difficulty
+    topicTags {
+      name
+      slug
+    }
+  }
+}
+`;
+  function parseSlugFromUrl(input) {
+    if (!input) return "";
+    const trimmed = input.trim();
+    const match = trimmed.match(/problems\/([a-zA-Z0-9-]+)/);
+    if (match && match[1]) {
+      return match[1].toLowerCase();
+    }
+    return trimmed.replace(/^https?:\/\/[^/]+\//, "").replace(/^\/?problems\/?/, "").replace(/\/.*$/, "").toLowerCase();
+  }
+  async function fetchProblemDetails(slug) {
+    const cleanSlug = parseSlugFromUrl(slug);
+    if (!cleanSlug) {
+      throw new Error("Invalid problem slug");
+    }
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          query: QUESTION_DETAIL_QUERY,
+          variables: { titleSlug: cleanSlug }
+        })
+      });
+      if (!response.ok) {
+        throw new Error(`GraphQL request failed with HTTP ${response.status}`);
+      }
+      const json = await response.json();
+      const q = json?.data?.question;
+      if (!q || !q.title) {
+        throw new Error(`Problem not found for slug: ${cleanSlug}`);
+      }
+      return {
+        slug: q.titleSlug,
+        frontendId: q.questionFrontendId || q.questionId,
+        title: q.title,
+        difficulty: q.difficulty || "Medium",
+        topicTags: Array.isArray(q.topicTags) ? q.topicTags.map((t) => t.name) : [],
+        url: `https://leetcode.com/problems/${q.titleSlug}/`
+      };
+    } catch (error) {
+      console.warn(`[LeetRecall] Failed to fetch GraphQL details for "${cleanSlug}":`, error);
+      const fallbackTitle = cleanSlug.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+      return {
+        slug: cleanSlug,
+        frontendId: "?",
+        title: fallbackTitle,
+        difficulty: "Medium",
+        topicTags: [],
+        url: `https://leetcode.com/problems/${cleanSlug}/`
+      };
+    }
+  }
+  function extractProblemFromDOM() {
+    const pathSlug = parseSlugFromUrl(window.location.pathname);
+    if (!pathSlug) return null;
+    let title = "";
+    let frontendId = "";
+    let difficulty = "Medium";
+    const titleEl = document.querySelector('div[class*="text-title-large"], [data-cy="question-title"], a[href*="/problems/"] span');
+    if (titleEl && titleEl.textContent) {
+      const text = titleEl.textContent.trim();
+      const numMatch = text.match(/^(\d+)\.\s*(.+)$/);
+      if (numMatch) {
+        frontendId = numMatch[1];
+        title = numMatch[2];
+      } else {
+        title = text;
+      }
+    }
+    if (!title) {
+      const docTitle = document.title || "";
+      const docMatch = docTitle.match(/^([^-|]+)/);
+      if (docMatch) {
+        title = docMatch[1].trim();
+      }
+    }
+    const diffEl = document.querySelector('[class*="text-difficulty-"], [class*="text-olive"], [class*="text-yellow"], [class*="text-pink"], [class*="text-green-s"], [class*="text-brand-orange"]');
+    if (diffEl && diffEl.textContent) {
+      const diffText = diffEl.textContent.trim().toLowerCase();
+      if (diffText.includes("easy")) difficulty = "Easy";
+      else if (diffText.includes("hard")) difficulty = "Hard";
+      else if (diffText.includes("med")) difficulty = "Medium";
+    }
+    return {
+      slug: pathSlug,
+      frontendId: frontendId || "?",
+      title: title || pathSlug.replace(/-/g, " "),
+      difficulty,
+      topicTags: [],
+      url: `https://leetcode.com/problems/${pathSlug}/`
+    };
+  }
+
+  // src/core/srs.js
+  var RECALL_RATINGS = {
+    AGAIN: 1,
+    // Complete blackout, needed solution
+    HARD: 2,
+    // Recalled with significant struggle or hints
+    GOOD: 3,
+    // Standard recall with reasonable effort
+    EASY: 4
+    // Immediate, effortless optimal solution
+  };
+  var DEFAULT_LEITNER_STAGES = [1, 3, 7, 14, 30, 60];
+  var DEFAULT_SETTINGS = {
+    algorithm: "sm2",
+    // 'sm2' | 'leitner'
+    leitnerStages: DEFAULT_LEITNER_STAGES,
+    dailyReminderEnabled: true,
+    dailyReminderHour: 9,
+    // 9:00 AM
+    autoPromptOnSolve: true,
+    theme: "dark",
+    targetDailyReviews: 5
+  };
+  function calculateNextReview(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    const algorithm = settings && settings.algorithm || "sm2";
+    if (algorithm === "leitner") {
+      return calculateLeitnerReview(currentRecord, rating, settings, baseDate);
+    }
+    return calculateSM2Review(currentRecord, rating, settings, baseDate);
+  }
+  function calculateSM2Review(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    let repetitions = currentRecord.repetitions || 0;
+    let easeFactor = currentRecord.easeFactor || 2.5;
+    let interval = currentRecord.interval || 0;
+    const sm2Grade = rating === 1 ? 2 : rating === 2 ? 3 : rating === 3 ? 4 : 5;
+    if (rating === RECALL_RATINGS.AGAIN) {
+      repetitions = 0;
+      interval = 1;
+      easeFactor = Math.max(1.3, easeFactor - 0.2);
+    } else if (rating === RECALL_RATINGS.HARD) {
+      repetitions += 1;
+      if (repetitions === 1) {
+        interval = 1;
+      } else if (repetitions === 2) {
+        interval = 2;
+      } else {
+        interval = Math.max(interval + 1, Math.round(interval * 1.2));
+      }
+      easeFactor = Math.max(1.3, easeFactor - 0.15);
+    } else if (rating === RECALL_RATINGS.GOOD) {
+      repetitions += 1;
+      if (repetitions === 1) {
+        interval = 1;
+      } else if (repetitions === 2) {
+        interval = 4;
+      } else {
+        interval = Math.max(interval + 1, Math.round(interval * easeFactor));
+      }
+      const qDiff = 5 - sm2Grade;
+      easeFactor = Math.max(1.3, easeFactor + (0.1 - qDiff * (0.08 + qDiff * 0.02)));
+    } else if (rating === RECALL_RATINGS.EASY) {
+      repetitions += 1;
+      if (repetitions === 1) {
+        interval = 4;
+      } else if (repetitions === 2) {
+        interval = 9;
+      } else {
+        interval = Math.max(interval + 2, Math.round(interval * easeFactor * 1.3));
+      }
+      easeFactor = Math.min(3.5, easeFactor + 0.15);
+    }
+    easeFactor = Math.round(easeFactor * 100) / 100;
+    let status = "learning";
+    if (repetitions >= 5 && interval >= 30) {
+      status = "mastered";
+    } else if (repetitions > 0) {
+      status = "review";
+    }
+    const nextDate = new Date(baseDate);
+    nextDate.setDate(nextDate.getDate() + interval);
+    return {
+      algorithm: "sm2",
+      repetitions,
+      easeFactor,
+      interval,
+      stage: repetitions,
+      lastReviewedDate: baseDate.toISOString(),
+      nextReviewDate: nextDate.toISOString(),
+      status
+    };
+  }
+  function calculateLeitnerReview(currentRecord = {}, rating = RECALL_RATINGS.GOOD, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    const stages = settings && settings.leitnerStages && settings.leitnerStages.length ? settings.leitnerStages : DEFAULT_LEITNER_STAGES;
+    let stage = currentRecord.stage !== void 0 ? currentRecord.stage : -1;
+    let repetitions = currentRecord.repetitions || 0;
+    if (rating === RECALL_RATINGS.AGAIN) {
+      stage = 0;
+      repetitions = 0;
+    } else if (rating === RECALL_RATINGS.HARD) {
+      stage = Math.max(0, stage === -1 ? 0 : stage);
+      repetitions += 1;
+    } else if (rating === RECALL_RATINGS.GOOD) {
+      stage = Math.min(stages.length - 1, stage === -1 ? 0 : stage + 1);
+      repetitions += 1;
+    } else if (rating === RECALL_RATINGS.EASY) {
+      stage = Math.min(stages.length - 1, stage === -1 ? 1 : stage + 2);
+      repetitions += 1;
+    }
+    const interval = stages[stage];
+    const nextDate = new Date(baseDate);
+    nextDate.setDate(nextDate.getDate() + interval);
+    const status = stage >= stages.length - 1 ? "mastered" : stage > 0 ? "review" : "learning";
+    return {
+      algorithm: "leitner",
+      repetitions,
+      easeFactor: currentRecord.easeFactor || 2.5,
+      interval,
+      stage,
+      lastReviewedDate: baseDate.toISOString(),
+      nextReviewDate: nextDate.toISOString(),
+      status
+    };
+  }
+  function getSchedulePreview(currentRecord = {}, settings = DEFAULT_SETTINGS, baseDate = /* @__PURE__ */ new Date()) {
+    const previews = {};
+    for (const rating of [RECALL_RATINGS.AGAIN, RECALL_RATINGS.HARD, RECALL_RATINGS.GOOD, RECALL_RATINGS.EASY]) {
+      const result = calculateNextReview(currentRecord, rating, settings, baseDate);
+      previews[rating] = {
+        days: result.interval,
+        date: result.nextReviewDate,
+        label: formatIntervalDays(result.interval)
+      };
+    }
+    return previews;
+  }
+  function formatIntervalDays(days) {
+    if (days <= 0) return "<1d";
+    if (days === 1) return "1d";
+    if (days < 30) return `${days}d`;
+    const months = Math.round(days / 30 * 10) / 10;
+    return `${months}mo`;
+  }
+
+  // src/core/dateUtils.js
+  function startOfDay(date = /* @__PURE__ */ new Date()) {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  function isDue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return false;
+    const target = startOfDay(new Date(dueDate));
+    const ref = startOfDay(referenceDate);
+    return target.getTime() <= ref.getTime();
+  }
+  function formatRelative(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return "No schedule";
+    const target = startOfDay(new Date(dueDate)).getTime();
+    const ref = startOfDay(referenceDate).getTime();
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const diffDays = Math.round((target - ref) / oneDayMs);
+    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
+    if (diffDays === -1) return "Yesterday (Overdue)";
+    if (diffDays === 0) return "Due today";
+    if (diffDays === 1) return "Tomorrow";
+    if (diffDays < 7) return `In ${diffDays} days`;
+    if (diffDays < 30) {
+      const weeks = Math.round(diffDays / 7);
+      return `In ${weeks} week${weeks > 1 ? "s" : ""}`;
+    }
+    const months = Math.round(diffDays / 30);
+    return `In ${months} month${months > 1 ? "s" : ""}`;
+  }
+
+  // src/core/storage.js
+  var STORAGE_KEYS = {
+    PROBLEMS: "leetrepeat_problems",
+    SETTINGS: "leetrepeat_settings",
+    REVIEWS: "leetrepeat_reviews_history"
+  };
+  var memoryStore = {
+    [STORAGE_KEYS.PROBLEMS]: {},
+    [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
+    [STORAGE_KEYS.REVIEWS]: []
+  };
+  function isChromeStorageAvailable() {
+    return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
+  }
+  async function getFromStorage(key) {
+    if (isChromeStorageAvailable()) {
+      return new Promise((resolve) => {
+        chrome.storage.local.get([key], (result) => {
+          resolve(result[key]);
+        });
+      });
+    }
+    return memoryStore[key];
+  }
+  async function setToStorage(key, value) {
+    if (isChromeStorageAvailable()) {
+      return new Promise((resolve) => {
+        chrome.storage.local.set({ [key]: value }, () => {
+          resolve();
+        });
+      });
+    }
+    memoryStore[key] = value;
+  }
+  async function getProblems() {
+    const data = await getFromStorage(STORAGE_KEYS.PROBLEMS);
+    return data || {};
+  }
+  async function getProblem(slug) {
+    if (!slug) return null;
+    const problems = await getProblems();
+    return problems[slug.toLowerCase()] || null;
+  }
+  async function saveProblem(problem) {
+    if (!problem || !problem.slug) {
+      throw new Error("Problem must have a valid slug");
+    }
+    const slug = problem.slug.toLowerCase();
+    const problems = await getProblems();
+    const existing = problems[slug] || {};
+    const updated = {
+      ...existing,
+      ...problem,
+      slug,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    problems[slug] = updated;
+    await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
+    notifyBackgroundUpdate();
+    return updated;
+  }
+  async function getSettings() {
+    const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
+    return { ...DEFAULT_SETTINGS, ...settings || {} };
+  }
+  async function getReviewHistory() {
+    const history = await getFromStorage(STORAGE_KEYS.REVIEWS);
+    return Array.isArray(history) ? history : [];
+  }
+  async function logReview({
+    slug,
+    rating = RECALL_RATINGS.GOOD,
+    notes = "",
+    submissionMeta = null,
+    problemDetails = null,
+    baseDate = /* @__PURE__ */ new Date()
+  }) {
+    if (!slug) throw new Error("Cannot log review without problem slug");
+    const cleanSlug = slug.toLowerCase();
+    const settings = await getSettings();
+    let problem = await getProblem(cleanSlug);
+    if (!problem) {
+      problem = {
+        slug: cleanSlug,
+        frontendId: problemDetails?.frontendId || "?",
+        title: problemDetails?.title || cleanSlug.replace(/-/g, " "),
+        difficulty: problemDetails?.difficulty || "Medium",
+        topicTags: problemDetails?.topicTags || [],
+        url: problemDetails?.url || `https://leetcode.com/problems/${cleanSlug}/`,
+        notes: "",
+        patterns: [],
+        submissions: [],
+        reviews: [],
+        createdAt: baseDate.toISOString()
+      };
+    } else if (problemDetails) {
+      if (problemDetails.title) problem.title = problemDetails.title;
+      if (problemDetails.difficulty) problem.difficulty = problemDetails.difficulty;
+      if (problemDetails.frontendId) problem.frontendId = problemDetails.frontendId;
+      if (problemDetails.topicTags && problemDetails.topicTags.length) problem.topicTags = problemDetails.topicTags;
+    }
+    const srsUpdate = calculateNextReview(problem, rating, settings, baseDate);
+    const ratingLabels = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };
+    const reviewEntry = {
+      id: `rev_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+      date: baseDate.toISOString(),
+      rating,
+      ratingLabel: ratingLabels[rating] || "Good",
+      interval: srsUpdate.interval,
+      easeFactor: srsUpdate.easeFactor,
+      notes: notes || ""
+    };
+    if (!Array.isArray(problem.reviews)) problem.reviews = [];
+    problem.reviews.push(reviewEntry);
+    if (notes) {
+      problem.notes = notes;
+    }
+    if (submissionMeta) {
+      if (!Array.isArray(problem.submissions)) problem.submissions = [];
+      problem.submissions.push({
+        date: baseDate.toISOString(),
+        ...submissionMeta
+      });
+    }
+    Object.assign(problem, srsUpdate);
+    await saveProblem(problem);
+    const history = await getReviewHistory();
+    history.push({
+      slug: cleanSlug,
+      date: baseDate.toISOString(),
+      rating
+    });
+    await setToStorage(STORAGE_KEYS.REVIEWS, history);
+    return { problem, reviewEntry, srsUpdate };
+  }
+  function notifyBackgroundUpdate() {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+      try {
+        chrome.runtime.sendMessage({ action: "UPDATE_BADGE" }, () => {
+          if (chrome.runtime.lastError) {
+          }
+        });
+      } catch {
+      }
+    }
+  }
+
+  // src/content/content.js
+  var lastProcessedSubmissionTime = 0;
+  var currentModalOverlay = null;
+  var currentWidgetPopover = null;
+  function injectNetworkInterceptor() {
+    try {
+      const script = document.createElement("script");
+      script.src = chrome.runtime.getURL("injected/interceptor.js");
+      script.onload = () => script.remove();
+      (document.head || document.documentElement).appendChild(script);
+    } catch (err) {
+      console.warn("[LeetRecall] Interceptor injection error:", err);
+    }
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data || event.data.type !== "LEETREPEAT_SUBMISSION_ACCEPTED") {
+      return;
+    }
+    handleAcceptedSubmission(event.data.payload);
+  });
+  document.addEventListener("leetrepeat:accepted", (event) => {
+    if (event.detail) {
+      handleAcceptedSubmission(event.detail);
+    }
+  });
+  function setupDOMObserver() {
+    let debounceTimeout = null;
+    const observer = new MutationObserver((mutations) => {
+      const slug = parseSlugFromUrl(window.location.pathname);
+      if (!slug) return;
+      for (const mutation of mutations) {
+        if (mutation.type === "childList" && mutation.addedNodes.length) {
+          for (const node of mutation.addedNodes) {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+              const el = (
+                /** @type {HTMLElement} */
+                node
+              );
+              const text = el.textContent || "";
+              if (text.includes("Accepted") && (el.matches('[data-e2e-locator="submission-result"]') || el.querySelector('[data-e2e-locator="submission-result"]') || el.className.includes("green") || el.className.includes("success"))) {
+                if (debounceTimeout) clearTimeout(debounceTimeout);
+                debounceTimeout = setTimeout(() => {
+                  handleAcceptedSubmission({ slug });
+                }, 600);
+                return;
+              }
+            }
+          }
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  async function handleAcceptedSubmission(submissionDetails) {
+    const now = Date.now();
+    if (now - lastProcessedSubmissionTime < 8e3) {
+      return;
+    }
+    lastProcessedSubmissionTime = now;
+    const slug = submissionDetails.slug || parseSlugFromUrl(window.location.pathname);
+    if (!slug) return;
+    const settings = await getSettings();
+    if (settings.autoPromptOnSolve === false) {
+      return;
+    }
+    let problemMeta;
+    try {
+      problemMeta = await fetchProblemDetails(slug);
+    } catch {
+      problemMeta = extractProblemFromDOM() || { slug, title: slug, difficulty: "Medium" };
+    }
+    const existingRecord = await getProblem(slug);
+    showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings);
+  }
+  async function showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings) {
+    if (currentModalOverlay) {
+      currentModalOverlay.remove();
+      currentModalOverlay = null;
+    }
+    const previews = getSchedulePreview(existingRecord || {}, settings);
+    let selectedRating = RECALL_RATINGS.GOOD;
+    let autoSaveSeconds = 15;
+    let autoSaveInterval = null;
+    const overlay = document.createElement("div");
+    overlay.id = "leetrepeat-modal-overlay";
+    const diff = problemMeta.difficulty || "Medium";
+    const diffClass = diff.toLowerCase();
+    const monsterTier = diff === "Easy" ? "SLIME" : diff === "Hard" ? "DRAGON" : "GOBLIN";
+    const runtimeText = submissionDetails?.runtime ? `TIME: ${submissionDetails.runtime}` : "";
+    const memoryText = submissionDetails?.memory ? `MEM: ${submissionDetails.memory}` : "";
+    const statsLine = [runtimeText, memoryText].filter(Boolean).join(" \u2022 ");
+    overlay.innerHTML = `
+    <div class="leetrepeat-modal">
+      <div class="leetrepeat-modal-header">
+        <div class="leetrepeat-modal-title">
+          <span>\u{1F47E}</span>
+          <span>\u2605 QUEST CLEARED! \u2605</span>
+        </div>
+        <button class="leetrepeat-modal-close" id="lr-close-btn">[X]</button>
+      </div>
+
+      <div class="leetrepeat-modal-body">
+        <div class="leetrepeat-problem-info">
+          <div class="leetrepeat-problem-name">
+            <span>${problemMeta.frontendId !== "?" ? `#${problemMeta.frontendId} ` : ""}${escapeHtml(problemMeta.title)}</span>
+            <span class="diff-badge ${diffClass}">[${monsterTier}]</span>
+          </div>
+          ${statsLine ? `<div class="leetrepeat-stats-row">${escapeHtml(statsLine)}</div>` : ""}
+        </div>
+
+        <div>
+          <div class="leetrepeat-section-label">SELECT RECALL DIFFICULTY:</div>
+          <div class="leetrepeat-ratings-grid">
+            <button class="lr-rating-btn rating-1" data-rating="1">
+              <span>\u{1F480} AGAIN</span>
+              <span class="rating-interval">${previews[1]?.label || "1d"}</span>
+            </button>
+            <button class="lr-rating-btn rating-2" data-rating="2">
+              <span>\u2694\uFE0F HARD</span>
+              <span class="rating-interval">${previews[2]?.label || "2d"}</span>
+            </button>
+            <button class="lr-rating-btn rating-3 active" data-rating="3">
+              <span>\u{1F6E1}\uFE0F GOOD</span>
+              <span class="rating-interval">${previews[3]?.label || "4d"}</span>
+            </button>
+            <button class="lr-rating-btn rating-4" data-rating="4">
+              <span>\u2B50 EASY</span>
+              <span class="rating-interval">${previews[4]?.label || "8d"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="leetrepeat-section-label">QUEST MEMO / PATTERNS:</div>
+          <textarea class="leetrepeat-notes-input" id="lr-notes-input" placeholder="> Record edge cases or algorithm insights...">${existingRecord?.notes ? escapeHtml(existingRecord.notes) : ""}</textarea>
+        </div>
+      </div>
+
+      <div class="leetrepeat-modal-footer">
+        <div class="leetrepeat-autosave-indicator" id="lr-autosave-ind">
+          <span>AUTO-LOG: <b id="lr-timer-text">${autoSaveSeconds}s</b></span>
+          <div class="lr-progress-bar-container">
+            <div class="lr-progress-bar-fill" id="lr-progress-fill"></div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:6px;">
+          <button class="lr-btn lr-btn-secondary" id="lr-dismiss-btn">SKIP</button>
+          <button class="lr-btn lr-btn-primary" id="lr-save-btn">ENROLL</button>
+        </div>
+      </div>
+    </div>
+  `;
+    document.body.appendChild(overlay);
+    currentModalOverlay = overlay;
+    const closeBtn = overlay.querySelector("#lr-close-btn");
+    const dismissBtn = overlay.querySelector("#lr-dismiss-btn");
+    const saveBtn = overlay.querySelector("#lr-save-btn");
+    const notesInput = (
+      /** @type {HTMLTextAreaElement} */
+      overlay.querySelector("#lr-notes-input")
+    );
+    const timerText = overlay.querySelector("#lr-timer-text");
+    const progressFill = (
+      /** @type {HTMLElement} */
+      overlay.querySelector("#lr-progress-fill")
+    );
+    const ratingButtons = overlay.querySelectorAll(".lr-rating-btn");
+    function pauseAutoSave() {
+      if (autoSaveInterval) {
+        clearInterval(autoSaveInterval);
+        autoSaveInterval = null;
+        const ind = overlay.querySelector("#lr-autosave-ind");
+        if (ind) ind.innerHTML = '<span style="color:#8b82a8">PAUSED</span>';
+      }
+    }
+    notesInput.addEventListener("focus", pauseAutoSave);
+    notesInput.addEventListener("input", pauseAutoSave);
+    ratingButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pauseAutoSave();
+        ratingButtons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedRating = parseInt(btn.getAttribute("data-rating") || "3", 10);
+      });
+    });
+    async function performSave() {
+      pauseAutoSave();
+      const notes = notesInput ? notesInput.value.trim() : "";
+      try {
+        await logReview({
+          slug: problemMeta.slug,
+          rating: selectedRating,
+          notes,
+          submissionMeta: submissionDetails,
+          problemDetails: problemMeta
+        });
+        showPixelToast(`\u2605 #${problemMeta.frontendId} ENROLLED IN SRS! \u2605`);
+        updateFloatingWidget();
+      } catch (err) {
+        console.error("[LeetRecall] Save failed:", err);
+      }
+      if (overlay.parentNode) overlay.remove();
+      currentModalOverlay = null;
+    }
+    saveBtn.addEventListener("click", performSave);
+    closeBtn.addEventListener("click", () => {
+      pauseAutoSave();
+      overlay.remove();
+      currentModalOverlay = null;
+    });
+    dismissBtn.addEventListener("click", () => {
+      pauseAutoSave();
+      overlay.remove();
+      currentModalOverlay = null;
+    });
+    autoSaveInterval = setInterval(() => {
+      autoSaveSeconds--;
+      if (timerText) timerText.textContent = `${autoSaveSeconds}s`;
+      if (progressFill) progressFill.style.width = `${autoSaveSeconds / 15 * 100}%`;
+      if (autoSaveSeconds <= 0) {
+        performSave();
+      }
+    }, 1e3);
+  }
+  async function initFloatingWidget() {
+    const slug = parseSlugFromUrl(window.location.pathname);
+    if (!slug) return;
+    let widget = document.getElementById("leetrepeat-floating-widget");
+    if (!widget) {
+      widget = document.createElement("div");
+      widget.id = "leetrepeat-floating-widget";
+      document.body.appendChild(widget);
+    }
+    await updateFloatingWidget();
+    widget.onclick = async (e) => {
+      e.stopPropagation();
+      toggleWidgetPopover();
+    };
+  }
+  async function updateFloatingWidget() {
+    const widget = document.getElementById("leetrepeat-floating-widget");
+    if (!widget) return;
+    const slug = parseSlugFromUrl(window.location.pathname);
+    if (!slug) {
+      widget.style.display = "none";
+      return;
+    }
+    widget.style.display = "flex";
+    const record = await getProblem(slug);
+    if (!record || !record.nextReviewDate) {
+      widget.className = "";
+      widget.innerHTML = `
+      <span class="widget-icon">\u{1F47E}</span>
+      <span>RECALL</span>
+      <span class="widget-badge">+TRACK</span>
+    `;
+      return;
+    }
+    const isProblemDue = isDue(record.nextReviewDate);
+    const relativeStr = formatRelative(record.nextReviewDate);
+    if (isProblemDue) {
+      widget.className = "due-today";
+      widget.innerHTML = `
+      <span class="widget-icon">\u2694\uFE0F</span>
+      <span>DUE TODAY</span>
+      <span class="widget-badge">RAID</span>
+    `;
+    } else {
+      widget.className = "";
+      widget.innerHTML = `
+      <span class="widget-icon">\u23F1\uFE0F</span>
+      <span>${relativeStr.toUpperCase()}</span>
+      <span class="widget-badge">#${record.repetitions || 0}</span>
+    `;
+    }
+  }
+  async function toggleWidgetPopover() {
+    if (currentWidgetPopover) {
+      currentWidgetPopover.remove();
+      currentWidgetPopover = null;
+      return;
+    }
+    const slug = parseSlugFromUrl(window.location.pathname);
+    if (!slug) return;
+    let problemMeta;
+    try {
+      problemMeta = await fetchProblemDetails(slug);
+    } catch {
+      problemMeta = extractProblemFromDOM() || { slug, title: slug };
+    }
+    const record = await getProblem(slug);
+    const settings = await getSettings();
+    const previews = getSchedulePreview(record || {}, settings);
+    const popover = document.createElement("div");
+    popover.id = "leetrepeat-widget-popover";
+    const isProblemDue = record && isDue(record.nextReviewDate);
+    const statusBadge = record ? isProblemDue ? '<span class="diff-badge hard">DUE TODAY</span>' : `<span class="diff-badge easy">${formatRelative(record.nextReviewDate).toUpperCase()}</span>` : '<span class="diff-badge medium">NOT ENROLLED</span>';
+    popover.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <b style="font-family:'Press Start 2P',monospace;font-size:9px;color:#fff;">#${problemMeta.frontendId || ""} ${escapeHtml(problemMeta.title)}</b>
+      ${statusBadge}
+    </div>
+
+    ${record ? `
+      <div style="font-size:13px;color:#8be9fd;margin-bottom:10px;background:#1f1b2e;padding:6px 8px;border:1px solid #473e63;">
+        <div>INTERVAL: <b>${record.interval || 0}d</b> \u2022 STAGE: <b>#${record.repetitions || 0}</b></div>
+        ${record.notes ? `<div style="margin-top:4px;color:#e0dcf0;">&gt; "${escapeHtml(record.notes)}"</div>` : ""}
+      </div>
+    ` : ""}
+
+    <div style="font-family:'Press Start 2P',monospace;font-size:7px;color:#bd93f9;margin-bottom:6px;">
+      LOG PRACTICE RAID:
+    </div>
+
+    <div class="leetrepeat-ratings-grid" style="margin-bottom:10px;">
+      <button class="lr-rating-btn rating-1" data-rating="1">
+        <span>\u{1F480} AGAIN</span>
+        <span class="rating-interval">${previews[1]?.label || "1d"}</span>
+      </button>
+      <button class="lr-rating-btn rating-2" data-rating="2">
+        <span>\u2694\uFE0F HARD</span>
+        <span class="rating-interval">${previews[2]?.label || "2d"}</span>
+      </button>
+      <button class="lr-rating-btn rating-3" data-rating="3">
+        <span>\u{1F6E1}\uFE0F GOOD</span>
+        <span class="rating-interval">${previews[3]?.label || "4d"}</span>
+      </button>
+      <button class="lr-rating-btn rating-4" data-rating="4">
+        <span>\u2B50 EASY</span>
+        <span class="rating-interval">${previews[4]?.label || "8d"}</span>
+      </button>
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;">
+      <button class="lr-btn lr-btn-secondary" id="lr-popover-close">CLOSE</button>
+    </div>
+  `;
+    document.body.appendChild(popover);
+    currentWidgetPopover = popover;
+    popover.querySelectorAll(".lr-rating-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const rating = parseInt(btn.getAttribute("data-rating") || "3", 10);
+        await logReview({
+          slug,
+          rating,
+          problemDetails: problemMeta
+        });
+        showPixelToast("\u2605 RAID COMPLETED! \u2605");
+        updateFloatingWidget();
+        popover.remove();
+        currentWidgetPopover = null;
+      });
+    });
+    popover.querySelector("#lr-popover-close")?.addEventListener("click", () => {
+      popover.remove();
+      currentWidgetPopover = null;
+    });
+    document.addEventListener("click", function closeOut(e) {
+      if (!popover.contains(
+        /** @type {Node} */
+        e.target
+      ) && e.target !== document.getElementById("leetrepeat-floating-widget")) {
+        popover.remove();
+        currentWidgetPopover = null;
+        document.removeEventListener("click", closeOut);
+      }
+    });
+  }
+  function showPixelToast(message) {
+    const toast = document.createElement("div");
+    toast.className = "leetrepeat-toast";
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = "0";
+      setTimeout(() => toast.remove(), 200);
+    }, 3e3);
+  }
+  function escapeHtml(str) {
+    if (!str) return "";
+    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  injectNetworkInterceptor();
+  setupDOMObserver();
+  setTimeout(initFloatingWidget, 1500);
+  window.addEventListener("popstate", () => {
+    setTimeout(updateFloatingWidget, 1e3);
+  });
+})();

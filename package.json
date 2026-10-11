@@ -1,0 +1,24 @@
+{
+  "name": "leetrepeat-spaced-repetition",
+  "version": "1.0.0",
+  "description": "LeetCode Spaced Repetition and Practice Reminder Browser Extension",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "node build.js",
+    "watch": "node build.js --watch"
+  },
+  "keywords": [
+    "leetcode",
+    "spaced-repetition",
+    "srs",
+    "supermemo",
+    "browser-extension",
+    "chrome-extension"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

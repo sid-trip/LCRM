@@ -1,0 +1,318 @@
+/* LeetRecall - Pixel Art In-Page LeetCode Stylesheet */
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap');
+
+#leetrepeat-root {
+  position: relative;
+  z-index: 9999999;
+  font-family: 'VT323', 'Courier New', monospace;
+  font-size: 16px;
+  line-height: 1.3;
+  color: #e0dcf0;
+  image-rendering: pixelated;
+}
+
+/* Floating Corner Widget (Pixelated Companion) */
+#leetrepeat-floating-widget {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #14121e;
+  color: #8be9fd;
+  border: 3px solid #000000;
+  box-shadow: 3px 3px 0 #000000;
+  padding: 8px 12px;
+  cursor: pointer;
+  user-select: none;
+  z-index: 9999999;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  transition: none;
+}
+
+#leetrepeat-floating-widget:hover {
+  background: #1f1b2e;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 #000000;
+}
+
+#leetrepeat-floating-widget:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #000000;
+}
+
+#leetrepeat-floating-widget.due-today {
+  border-color: #ff5555;
+  color: #ff5555;
+}
+
+#leetrepeat-floating-widget .widget-icon {
+  font-size: 14px;
+}
+
+#leetrepeat-floating-widget .widget-badge {
+  font-size: 8px;
+  padding: 2px 4px;
+  background: #282a36;
+  border: 1px solid #44475a;
+  color: #50fa7b;
+}
+
+#leetrepeat-floating-widget.due-today .widget-badge {
+  background: #ff5555;
+  color: #000;
+}
+
+/* Popover upon clicking widget */
+#leetrepeat-widget-popover {
+  position: fixed;
+  bottom: 74px;
+  right: 24px;
+  width: 320px;
+  background: #14121e;
+  border: 3px solid #000000;
+  box-shadow: 5px 5px 0 #000000;
+  padding: 14px;
+  z-index: 9999999;
+  font-family: 'VT323', 'Courier New', monospace;
+  color: #e0dcf0;
+}
+
+/* Quest Cleared Modal Overlay */
+#leetrepeat-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 8, 16, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000000;
+}
+
+.leetrepeat-modal {
+  width: 90%;
+  max-width: 460px;
+  background: #14121e;
+  border: 4px solid #000000;
+  box-shadow: 6px 6px 0 #000000;
+  overflow: hidden;
+  color: #e0dcf0;
+  font-family: 'VT323', 'Courier New', monospace;
+}
+
+.leetrepeat-modal-header {
+  padding: 12px 16px;
+  background: #0d0b14;
+  border-bottom: 3px solid #473e63;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.leetrepeat-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 11px;
+  color: #f1fa8c;
+  text-shadow: 2px 2px 0 #000;
+}
+
+.leetrepeat-modal-close {
+  background: #1f1b2e;
+  border: 2px solid #000;
+  color: #ff5555;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.leetrepeat-modal-close:hover {
+  background: #ff5555;
+  color: #000;
+}
+
+.leetrepeat-modal-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.leetrepeat-problem-info {
+  background: #1f1b2e;
+  border: 2px solid #473e63;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.leetrepeat-problem-name {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.diff-badge {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 2px 5px;
+  border: 1px solid;
+}
+
+.diff-badge.easy { color: #50fa7b; border-color: #50fa7b; }
+.diff-badge.medium { color: #f1fa8c; border-color: #f1fa8c; }
+.diff-badge.hard { color: #ff5555; border-color: #ff5555; }
+
+.leetrepeat-stats-row {
+  font-size: 13px;
+  color: #8be9fd;
+}
+
+.leetrepeat-section-label {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  color: #bd93f9;
+  margin-bottom: 6px;
+}
+
+/* 4 Pixel Rating Buttons Grid */
+.leetrepeat-ratings-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.lr-rating-btn {
+  background: #0d0b14;
+  border: 2px solid #473e63;
+  box-shadow: 2px 2px 0 #000;
+  padding: 8px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  color: #e0dcf0;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+}
+
+.lr-rating-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 #000;
+}
+
+.lr-rating-btn:active, .lr-rating-btn.active {
+  background: #282a36;
+  border-color: #8be9fd;
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 #000;
+}
+
+.lr-rating-btn.rating-1:hover { border-color: #ff5555; color: #ff5555; }
+.lr-rating-btn.rating-2:hover { border-color: #ffb86c; color: #ffb86c; }
+.lr-rating-btn.rating-3:hover { border-color: #50fa7b; color: #50fa7b; }
+.lr-rating-btn.rating-4:hover { border-color: #8be9fd; color: #8be9fd; }
+
+.rating-interval {
+  font-size: 7px;
+  color: #8b82a8;
+}
+
+.leetrepeat-notes-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #0d0b14;
+  border: 2px solid #473e63;
+  box-shadow: inset 1px 1px 0 #000;
+  padding: 8px;
+  color: #ffffff;
+  font-family: 'VT323', 'Courier New', monospace;
+  font-size: 16px;
+  min-height: 50px;
+  outline: none;
+}
+
+.leetrepeat-modal-footer {
+  padding: 10px 16px;
+  background: #0d0b14;
+  border-top: 3px solid #473e63;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.leetrepeat-autosave-indicator {
+  font-size: 13px;
+  color: #8b82a8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lr-progress-bar-container {
+  width: 60px;
+  height: 6px;
+  background: #1f1b2e;
+  border: 1px solid #473e63;
+}
+
+.lr-progress-bar-fill {
+  height: 100%;
+  background: #50fa7b;
+  width: 100%;
+  transition: width 1s linear;
+}
+
+.lr-btn {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 8px 12px;
+  border: 2px solid #000;
+  box-shadow: 2px 2px 0 #000;
+  cursor: pointer;
+}
+
+.lr-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0;
+}
+
+.lr-btn-secondary {
+  background: #1f1b2e;
+  color: #8b82a8;
+}
+
+.lr-btn-primary {
+  background: #50fa7b;
+  color: #000;
+  font-weight: 700;
+}
+
+.lr-btn-primary:hover {
+  background: #69ff94;
+}
+
+/* Pixel Toast */
+.leetrepeat-toast {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  background: #14121e;
+  color: #f1fa8c;
+  border: 3px solid #000;
+  box-shadow: 4px 4px 0 #000;
+  padding: 10px 16px;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  z-index: 10000001;
+}

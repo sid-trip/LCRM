@@ -1,0 +1,360 @@
+/**
+ * Local Database / Storage Layer for LeetRecall
+ * Backed by chrome.storage.local with automatic fallback for tests and development.
+ */
+
+import { calculateNextReview, DEFAULT_SETTINGS, RECALL_RATINGS } from './srs.js';
+import { isDue, calculateStreak } from './dateUtils.js';
+
+const STORAGE_KEYS = {
+  PROBLEMS: 'leetrepeat_problems',
+  SETTINGS: 'leetrepeat_settings',
+  REVIEWS: 'leetrepeat_reviews_history'
+};
+
+// In-memory fallback storage for unit tests or environments without chrome.storage
+const memoryStore = {
+  [STORAGE_KEYS.PROBLEMS]: {},
+  [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
+  [STORAGE_KEYS.REVIEWS]: []
+};
+
+/**
+ * Checks if chrome.storage.local is available
+ */
+function isChromeStorageAvailable() {
+  return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+}
+
+/**
+ * Low-level getter
+ */
+export async function getFromStorage(key) {
+  if (isChromeStorageAvailable()) {
+    return new Promise((resolve) => {
+      chrome.storage.local.get([key], (result) => {
+        resolve(result[key]);
+      });
+    });
+  }
+  return memoryStore[key];
+}
+
+/**
+ * Low-level setter
+ */
+export async function setToStorage(key, value) {
+  if (isChromeStorageAvailable()) {
+    return new Promise((resolve) => {
+      chrome.storage.local.set({ [key]: value }, () => {
+        resolve();
+      });
+    });
+  }
+  memoryStore[key] = value;
+}
+
+/**
+ * Get all tracked problems map: { [slug]: ProblemRecord }
+ */
+export async function getProblems() {
+  const data = await getFromStorage(STORAGE_KEYS.PROBLEMS);
+  return data || {};
+}
+
+/**
+ * Get all tracked problems as a flat array
+ */
+export async function getAllProblemsList() {
+  const problemsMap = await getProblems();
+  return Object.values(problemsMap);
+}
+
+/**
+ * Get a single problem by slug
+ */
+export async function getProblem(slug) {
+  if (!slug) return null;
+  const problems = await getProblems();
+  return problems[slug.toLowerCase()] || null;
+}
+
+/**
+ * Save or update a problem
+ */
+export async function saveProblem(problem) {
+  if (!problem || !problem.slug) {
+    throw new Error('Problem must have a valid slug');
+  }
+  const slug = problem.slug.toLowerCase();
+  const problems = await getProblems();
+
+  const existing = problems[slug] || {};
+  const updated = {
+    ...existing,
+    ...problem,
+    slug,
+    updatedAt: new Date().toISOString()
+  };
+
+  problems[slug] = updated;
+  await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
+
+  // Notify background script to update badge
+  notifyBackgroundUpdate();
+
+  return updated;
+}
+
+/**
+ * Delete a problem from the database
+ */
+export async function deleteProblem(slug) {
+  if (!slug) return false;
+  const cleanSlug = slug.toLowerCase();
+  const problems = await getProblems();
+  if (problems[cleanSlug]) {
+    delete problems[cleanSlug];
+    await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
+    notifyBackgroundUpdate();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Get all problems currently due for review
+ */
+export async function getDueProblems(referenceDate = new Date()) {
+  const problemsList = await getAllProblemsList();
+  return problemsList
+    .filter(p => isDue(p.nextReviewDate, referenceDate))
+    .sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
+}
+
+/**
+ * Get user settings
+ */
+export async function getSettings() {
+  const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
+  return { ...DEFAULT_SETTINGS, ...(settings || {}) };
+}
+
+/**
+ * Update user settings
+ */
+export async function saveSettings(newSettings) {
+  const current = await getSettings();
+  const updated = { ...current, ...newSettings };
+  await setToStorage(STORAGE_KEYS.SETTINGS, updated);
+  return updated;
+}
+
+/**
+ * Get review log history
+ */
+export async function getReviewHistory() {
+  const history = await getFromStorage(STORAGE_KEYS.REVIEWS);
+  return Array.isArray(history) ? history : [];
+}
+
+/**
+ * Records a review / solve event and updates the SRS schedule
+ */
+export async function logReview({
+  slug,
+  rating = RECALL_RATINGS.GOOD,
+  notes = '',
+  submissionMeta = null,
+  problemDetails = null,
+  baseDate = new Date()
+}) {
+  if (!slug) throw new Error('Cannot log review without problem slug');
+  const cleanSlug = slug.toLowerCase();
+
+  const settings = await getSettings();
+  let problem = await getProblem(cleanSlug);
+
+  // If problem is not tracked yet, initialize it
+  if (!problem) {
+    problem = {
+      slug: cleanSlug,
+      frontendId: problemDetails?.frontendId || '?',
+      title: problemDetails?.title || cleanSlug.replace(/-/g, ' '),
+      difficulty: problemDetails?.difficulty || 'Medium',
+      topicTags: problemDetails?.topicTags || [],
+      url: problemDetails?.url || `https://leetcode.com/problems/${cleanSlug}/`,
+      notes: '',
+      patterns: [],
+      submissions: [],
+      reviews: [],
+      createdAt: baseDate.toISOString()
+    };
+  } else if (problemDetails) {
+    // Refresh any missing metadata
+    if (problemDetails.title) problem.title = problemDetails.title;
+    if (problemDetails.difficulty) problem.difficulty = problemDetails.difficulty;
+    if (problemDetails.frontendId) problem.frontendId = problemDetails.frontendId;
+    if (problemDetails.topicTags && problemDetails.topicTags.length) problem.topicTags = problemDetails.topicTags;
+  }
+
+  // Calculate new spaced repetition state
+  const srsUpdate = calculateNextReview(problem, rating, settings, baseDate);
+
+  // Create review history entry
+  const ratingLabels = { 1: 'Again', 2: 'Hard', 3: 'Good', 4: 'Easy' };
+  const reviewEntry = {
+    id: `rev_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+    date: baseDate.toISOString(),
+    rating,
+    ratingLabel: ratingLabels[rating] || 'Good',
+    interval: srsUpdate.interval,
+    easeFactor: srsUpdate.easeFactor,
+    notes: notes || ''
+  };
+
+  if (!Array.isArray(problem.reviews)) problem.reviews = [];
+  problem.reviews.push(reviewEntry);
+
+  if (notes) {
+    problem.notes = notes;
+  }
+
+  if (submissionMeta) {
+    if (!Array.isArray(problem.submissions)) problem.submissions = [];
+    problem.submissions.push({
+      date: baseDate.toISOString(),
+      ...submissionMeta
+    });
+  }
+
+  // Apply updated SRS fields to problem
+  Object.assign(problem, srsUpdate);
+
+  // Save updated problem
+  await saveProblem(problem);
+
+  // Record into global review history for streak computation
+  const history = await getReviewHistory();
+  history.push({
+    slug: cleanSlug,
+    date: baseDate.toISOString(),
+    rating
+  });
+  await setToStorage(STORAGE_KEYS.REVIEWS, history);
+
+  return { problem, reviewEntry, srsUpdate };
+}
+
+/**
+ * Get aggregated dashboard statistics
+ */
+export async function getStats(referenceDate = new Date()) {
+  const problems = await getAllProblemsList();
+  const reviews = await getReviewHistory();
+  const dueProblems = await getDueProblems(referenceDate);
+
+  const difficultyCounts = {
+    Easy: 0,
+    Medium: 0,
+    Hard: 0
+  };
+
+  const statusCounts = {
+    learning: 0,
+    review: 0,
+    mastered: 0
+  };
+
+  for (const p of problems) {
+    if (p.difficulty && difficultyCounts[p.difficulty] !== undefined) {
+      difficultyCounts[p.difficulty]++;
+    }
+    const status = p.status || 'learning';
+    if (statusCounts[status] !== undefined) {
+      statusCounts[status]++;
+    }
+  }
+
+  const streak = calculateStreak(reviews, referenceDate);
+
+  return {
+    totalProblems: problems.length,
+    dueTodayCount: dueProblems.length,
+    streak,
+    totalReviews: reviews.length,
+    difficultyCounts,
+    statusCounts
+  };
+}
+
+/**
+ * Full database JSON export
+ */
+export async function exportData() {
+  const problems = await getProblems();
+  const settings = await getSettings();
+  const reviews = await getReviewHistory();
+
+  return JSON.stringify({
+    version: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    problems,
+    settings,
+    reviews
+  }, null, 2);
+}
+
+/**
+ * Full database JSON import
+ */
+export async function importData(jsonString) {
+  try {
+    const data = typeof jsonString === 'string' ? JSON.parse(jsonString) : jsonString;
+    if (!data || typeof data !== 'object') {
+      throw new Error('Invalid JSON format');
+    }
+
+    if (data.problems && typeof data.problems === 'object') {
+      await setToStorage(STORAGE_KEYS.PROBLEMS, data.problems);
+    }
+    if (data.settings && typeof data.settings === 'object') {
+      await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS, ...data.settings });
+    }
+    if (data.reviews && Array.isArray(data.reviews)) {
+      await setToStorage(STORAGE_KEYS.REVIEWS, data.reviews);
+    }
+
+    notifyBackgroundUpdate();
+    return true;
+  } catch (error) {
+    console.error('[LeetRecall] Failed to import data:', error);
+    throw error;
+  }
+}
+
+/**
+ * Clear all data (reset DB)
+ */
+export async function clearAllData() {
+  await setToStorage(STORAGE_KEYS.PROBLEMS, {});
+  await setToStorage(STORAGE_KEYS.REVIEWS, []);
+  await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
+  notifyBackgroundUpdate();
+}
+
+/**
+ * Notifies the background service worker to recalculate badge count
+ */
+function notifyBackgroundUpdate() {
+  if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+    try {
+      chrome.runtime.sendMessage({ action: 'UPDATE_BADGE' }, () => {
+        // Ignore errors if background isn't listening right now
+        if (chrome.runtime.lastError) { /* ignore */ }
+      });
+    } catch {
+      // Ignore in non-extension context
+    }
+  }
+}

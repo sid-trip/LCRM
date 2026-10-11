@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LeetRecall - 8-Bit Quest Log</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="pixel-theme">
+  <div class="pixel-app">
+    <!-- Top Retro Arcade HUD -->
+    <header class="hud-header">
+      <div class="hud-top-row">
+        <div class="hud-title">
+          <span class="hud-pixel-logo">👾</span>
+          <span class="hud-title-text">LEET<b>RECALL</b></span>
+        </div>
+        <div class="hud-chips">
+          <div class="hud-badge streak-badge" title="Combo Streak">
+            <span>🔥</span><b id="hud-streak">0</b>
+          </div>
+          <div class="hud-badge due-badge" id="hud-due-badge" title="Quests Due">
+            <span>⚔️</span><b id="hud-due-count">0</b>
+          </div>
+        </div>
+      </div>
+
+      <!-- Retro Stats / EXP Bar -->
+      <div class="hud-exp-row">
+        <span class="exp-label">EXP BAR</span>
+        <div class="exp-track">
+          <div id="hud-exp-fill" class="exp-fill" style="width: 0%;"></div>
+        </div>
+        <span id="hud-exp-ratio" class="exp-text">0/5</span>
+      </div>
+
+      <!-- 8-Bit Pixel Tabs -->
+      <nav class="pixel-tabs">
+        <button class="pixel-tab active" data-tab="tab-due">
+          <span>⚔️</span> DUE <span class="tab-pill" id="tab-pill-count">0</span>
+        </button>
+        <button class="pixel-tab" data-tab="tab-all">
+          <span>📜</span> ALL
+        </button>
+        <button class="pixel-tab" data-tab="tab-add">
+          <span>➕</span> NEW
+        </button>
+        <button class="pixel-tab" data-tab="tab-stats">
+          <span>📊</span> STATS
+        </button>
+        <button class="pixel-tab" data-tab="tab-config">
+          <span>⚙️</span> CFG
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main Viewport -->
+    <main class="pixel-viewport">
+      <!-- TAB 1: DUE QUESTS -->
+      <section id="tab-due" class="pixel-tab-panel active">
+        <div id="due-quest-list" class="quest-list">
+          <!-- Dynamic cards -->
+        </div>
+
+        <div id="due-empty-box" class="pixel-empty-state" style="display: none;">
+          <div class="pixel-icon-large">🏆</div>
+          <div class="pixel-bold-msg">★ DUNGEON CLEARED! ★</div>
+          <p class="pixel-sub-msg">All daily LeetCode reviews completed.<br>Your brain stats leveled up!</p>
+          <button class="pixel-btn-accent" id="btn-browse-all">VIEW QUEST LOG</button>
+        </div>
+      </section>
+
+      <!-- TAB 2: ALL PROBLEMS (QUEST ARCHIVE) -->
+      <section id="tab-all" class="pixel-tab-panel">
+        <div class="pixel-search-row">
+          <div class="pixel-search-box">
+            <span class="pixel-prompt">&gt;</span>
+            <input type="text" id="all-search-input" placeholder="SEARCH_TITLE_OR_TAG..." autocomplete="off">
+          </div>
+        </div>
+
+        <div class="pixel-filters">
+          <button class="pixel-filter-btn active" data-filter="all">ALL</button>
+          <button class="pixel-filter-btn" data-filter="due">DUE</button>
+          <button class="pixel-filter-btn" data-filter="Easy">EASY</button>
+          <button class="pixel-filter-btn" data-filter="Medium">MED</button>
+          <button class="pixel-filter-btn" data-filter="Hard">HARD</button>
+          <button class="pixel-filter-btn" data-filter="mastered">STAR</button>
+        </div>
+
+        <div id="all-quest-list" class="archive-list">
+          <!-- Dynamic archive rows -->
+        </div>
+
+        <div id="all-empty-box" class="pixel-empty-state" style="display: none;">
+          <div class="pixel-icon-large">👾</div>
+          <div class="pixel-bold-msg">NO QUESTS FOUND</div>
+          <p class="pixel-sub-msg">Try a different filter or keyword.</p>
+        </div>
+      </section>
+
+      <!-- TAB 3: NEW QUEST (ADD) -->
+      <section id="tab-add" class="pixel-tab-panel">
+        <form id="new-quest-form" class="pixel-form">
+          <div class="form-group">
+            <label class="pixel-label">TARGET LEETCODE URL / SLUG</label>
+            <div class="pixel-input-group">
+              <input type="text" id="add-slug-input" class="pixel-input" placeholder="two-sum or https://leetcode.com/..." required>
+              <button type="button" id="btn-fetch-meta" class="pixel-btn-action">SCAN</button>
+            </div>
+          </div>
+
+          <!-- Problem Preview -->
+          <div id="preview-box" class="pixel-preview-box" style="display: none;">
+            <div class="preview-title-row">
+              <b id="prev-title">Problem Title</b>
+              <span id="prev-diff" class="pixel-badge easy">EASY</span>
+            </div>
+            <div id="prev-tags" class="pixel-tags-row"></div>
+          </div>
+
+          <div class="form-group" style="margin-top: 12px;">
+            <label class="pixel-label">INITIAL RECALL RATING</label>
+            <div class="pixel-radio-grid">
+              <label class="pixel-radio-card r-again">
+                <input type="radio" name="initial-rating" value="1">
+                <span>💀 AGAIN<br><small>1d</small></span>
+              </label>
+              <label class="pixel-radio-card r-hard">
+                <input type="radio" name="initial-rating" value="2">
+                <span>⚔️ HARD<br><small>2d</small></span>
+              </label>
+              <label class="pixel-radio-card r-good">
+                <input type="radio" name="initial-rating" value="3" checked>
+                <span>🛡️ GOOD<br><small>4d</small></span>
+              </label>
+              <label class="pixel-radio-card r-easy">
+                <input type="radio" name="initial-rating" value="4">
+                <span>⭐ EASY<br><small>8d</small></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top: 12px;">
+            <label class="pixel-label">MEMO / ALGORITHM PATTERNS</label>
+            <textarea id="add-notes-input" class="pixel-textarea" placeholder="> 2-pointers, prefix sum, edge cases..."></textarea>
+          </div>
+
+          <button type="submit" class="pixel-btn-submit" style="margin-top: 14px;">
+            ★ ENROLL IN QUEST LOG ★
+          </button>
+        </form>
+      </section>
+
+      <!-- TAB 4: STATS -->
+      <section id="tab-stats" class="pixel-tab-panel">
+        <div class="pixel-card">
+          <div class="pixel-card-header">7-DAY RAID FORECAST</div>
+          <div id="stats-forecast-bars" class="pixel-forecast-grid">
+            <!-- 7 pixel columns -->
+          </div>
+        </div>
+
+        <div class="pixel-card" style="margin-top: 12px;">
+          <div class="pixel-card-header">MONSTER DIFFICULTY BREAKDOWN</div>
+          <div class="pixel-stat-bar-row">
+            <span class="stat-tier easy">SLIME (EASY)</span>
+            <div class="pixel-bar-track">
+              <div id="stat-bar-easy" class="pixel-bar-fill easy" style="width: 0%;"></div>
+            </div>
+            <b id="stat-count-easy">0</b>
+          </div>
+          <div class="pixel-stat-bar-row">
+            <span class="stat-tier medium">GOBLIN (MED)</span>
+            <div class="pixel-bar-track">
+              <div id="stat-bar-medium" class="pixel-bar-fill medium" style="width: 0%;"></div>
+            </div>
+            <b id="stat-count-medium">0</b>
+          </div>
+          <div class="pixel-stat-bar-row">
+            <span class="stat-tier hard">DRAGON (HARD)</span>
+            <div class="pixel-bar-track">
+              <div id="stat-bar-hard" class="pixel-bar-fill hard" style="width: 0%;"></div>
+            </div>
+            <b id="stat-count-hard">0</b>
+          </div>
+        </div>
+
+        <div class="pixel-stats-counter-grid">
+          <div class="counter-box">
+            <span class="counter-val" id="stat-total-solved">0</span>
+            <span class="counter-lbl">TOTAL SOLVED</span>
+          </div>
+          <div class="counter-box">
+            <span class="counter-val" id="stat-total-reviews">0</span>
+            <span class="counter-lbl">REVIEWS LOGGED</span>
+          </div>
+          <div class="counter-box">
+            <span class="counter-val" id="stat-mastered">0</span>
+            <span class="counter-lbl">MASTERED ★</span>
+          </div>
+          <div class="counter-box">
+            <span class="counter-val" id="stat-streak-box">0</span>
+            <span class="counter-lbl">COMBO STREAK</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CONFIG (SETTINGS) -->
+      <section id="tab-config" class="pixel-tab-panel">
+        <div class="pixel-card">
+          <div class="pixel-card-header">SRS SCHEDULING ENGINE</div>
+          <div class="config-field">
+            <label class="pixel-label">ALGORITHM</label>
+            <select id="cfg-algorithm" class="pixel-select">
+              <option value="sm2">SUPERMEMO-2 (SM-2)</option>
+              <option value="leitner">LEITNER BOXES (FIXED STAGES)</option>
+            </select>
+          </div>
+          <div class="config-field" id="cfg-leitner-group" style="margin-top: 10px;">
+            <label class="pixel-label">LEITNER STAGES (DAYS)</label>
+            <input type="text" id="cfg-stages" class="pixel-input" value="1, 3, 7, 14, 30, 60">
+          </div>
+        </div>
+
+        <div class="pixel-card" style="margin-top: 10px;">
+          <div class="pixel-card-header">NOTIFICATIONS & IN-PAGE UI</div>
+          <label class="pixel-checkbox-row">
+            <input type="checkbox" id="cfg-autoprompt" class="pixel-checkbox" checked>
+            <span>AUTO-POPUP UPON LEETCODE "ACCEPTED"</span>
+          </label>
+          <label class="pixel-checkbox-row" style="margin-top: 8px;">
+            <input type="checkbox" id="cfg-reminders" class="pixel-checkbox" checked>
+            <span>DAILY PRACTICE DESKTOP REMINDERS</span>
+          </label>
+        </div>
+
+        <div class="pixel-card" style="margin-top: 10px;">
+          <div class="pixel-card-header">DATA MEMORY CARTRIDGE</div>
+          <div class="pixel-btn-row">
+            <button id="cfg-btn-export" class="pixel-btn-action">SAVE TO JSON</button>
+            <label class="pixel-btn-action file-btn">
+              LOAD JSON
+              <input type="file" id="cfg-import-file" accept=".json" style="display: none;">
+            </label>
+          </div>
+        </div>
+
+        <div class="pixel-card danger-card" style="margin-top: 10px;">
+          <div class="pixel-card-header danger">DANGER ZONE</div>
+          <p class="pixel-sub-msg" style="margin-bottom: 8px;">Permanently wipes all tracked problems & logs.</p>
+          <button id="cfg-btn-wipe" class="pixel-btn-danger">⚠️ FORMAT MEMORY</button>
+        </div>
+
+        <button id="cfg-btn-save" class="pixel-btn-submit" style="margin-top: 12px;">
+          ★ SAVE CONFIGURATION ★
+        </button>
+      </section>
+    </main>
+
+    <!-- Scanline Overlay -->
+    <div class="scanlines"></div>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
