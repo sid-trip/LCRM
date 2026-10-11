@@ -437,14 +437,26 @@ query getQuestionDetail($titleSlug: String!) {
   var lastProcessedSubmissionTime = 0;
   var currentModalOverlay = null;
   var currentWidgetPopover = null;
+  function appendToPage(el) {
+    const target = document.body || document.documentElement;
+    if (target) {
+      target.appendChild(el);
+    } else {
+      window.addEventListener("DOMContentLoaded", () => {
+        const lateTarget = document.body || document.documentElement;
+        if (lateTarget) lateTarget.appendChild(el);
+      }, { once: true });
+    }
+  }
   function injectNetworkInterceptor() {
     try {
+      const target = document.head || document.documentElement || document.body;
+      if (!target) return;
       const script = document.createElement("script");
       script.src = chrome.runtime.getURL("injected/interceptor.js");
       script.onload = () => script.remove();
-      (document.head || document.documentElement).appendChild(script);
+      target.appendChild(script);
     } catch (err) {
-      console.warn("[LeetRecall] Interceptor injection error:", err);
     }
   }
   window.addEventListener("message", (event) => {
@@ -586,7 +598,7 @@ query getQuestionDetail($titleSlug: String!) {
       </div>
     </div>
   `;
-    document.body.appendChild(overlay);
+    appendToPage(overlay);
     currentModalOverlay = overlay;
     const closeBtn = overlay.querySelector("#lr-close-btn");
     const dismissBtn = overlay.querySelector("#lr-dismiss-btn");
@@ -665,7 +677,7 @@ query getQuestionDetail($titleSlug: String!) {
     if (!widget) {
       widget = document.createElement("div");
       widget.id = "leetrepeat-floating-widget";
-      document.body.appendChild(widget);
+      appendToPage(widget);
     }
     await updateFloatingWidget();
     widget.onclick = async (e) => {
@@ -771,7 +783,7 @@ query getQuestionDetail($titleSlug: String!) {
       <button class="lr-btn lr-btn-secondary" id="lr-popover-close">CLOSE</button>
     </div>
   `;
-    document.body.appendChild(popover);
+    appendToPage(popover);
     currentWidgetPopover = popover;
     popover.querySelectorAll(".lr-rating-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -806,7 +818,7 @@ query getQuestionDetail($titleSlug: String!) {
     const toast = document.createElement("div");
     toast.className = "leetrepeat-toast";
     toast.textContent = message;
-    document.body.appendChild(toast);
+    appendToPage(toast);
     setTimeout(() => {
       toast.style.opacity = "0";
       setTimeout(() => toast.remove(), 200);

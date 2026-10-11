@@ -12,15 +12,30 @@ let lastProcessedSubmissionTime = 0;
 let currentModalOverlay = null;
 let currentWidgetPopover = null;
 
+// Safe DOM append helper that never crashes even if body is not yet ready
+function appendToPage(el) {
+  const target = document.body || document.documentElement;
+  if (target) {
+    target.appendChild(el);
+  } else {
+    window.addEventListener('DOMContentLoaded', () => {
+      const lateTarget = document.body || document.documentElement;
+      if (lateTarget) lateTarget.appendChild(el);
+    }, { once: true });
+  }
+}
+
 // 1. Inject the network interceptor script into page DOM
 function injectNetworkInterceptor() {
   try {
+    const target = document.head || document.documentElement || document.body;
+    if (!target) return;
     const script = document.createElement('script');
     script.src = chrome.runtime.getURL('injected/interceptor.js');
     script.onload = () => script.remove();
-    (document.head || document.documentElement).appendChild(script);
+    target.appendChild(script);
   } catch (err) {
-    console.warn('[LeetRecall] Interceptor injection error:', err);
+    // Interceptor is already natively loaded via manifest MAIN world
   }
 }
 
@@ -185,7 +200,7 @@ async function showCelebratoryModal(problemMeta, existingRecord, submissionDetai
     </div>
   `;
 
-  document.body.appendChild(overlay);
+  appendToPage(overlay);
   currentModalOverlay = overlay;
 
   const closeBtn = overlay.querySelector('#lr-close-btn');
@@ -272,7 +287,7 @@ async function initFloatingWidget() {
   if (!widget) {
     widget = document.createElement('div');
     widget.id = 'leetrepeat-floating-widget';
-    document.body.appendChild(widget);
+    appendToPage(widget);
   }
 
   await updateFloatingWidget();
@@ -396,7 +411,7 @@ async function toggleWidgetPopover() {
     </div>
   `;
 
-  document.body.appendChild(popover);
+  appendToPage(popover);
   currentWidgetPopover = popover;
 
   popover.querySelectorAll('.lr-rating-btn').forEach(btn => {
@@ -433,7 +448,7 @@ function showPixelToast(message) {
   const toast = document.createElement('div');
   toast.className = 'leetrepeat-toast';
   toast.textContent = message;
-  document.body.appendChild(toast);
+  appendToPage(toast);
   setTimeout(() => {
     toast.style.opacity = '0';
     setTimeout(() => toast.remove(), 200);
