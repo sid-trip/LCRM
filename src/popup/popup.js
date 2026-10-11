@@ -12,9 +12,10 @@ import {
   exportData,
   importData,
   clearAllData,
+  syncAuthenticatedAccount,
   syncUserHistory
 } from '../core/storage.js';
-import { fetchProblemDetails, parseSlugFromUrl } from '../core/leetcode.js';
+import { fetchProblemDetails, parseSlugFromUrl, checkLeetCodeSession } from '../core/leetcode.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
 import { formatRelative, formatDate, getDueCategory, getForecast } from '../core/dateUtils.js';
 
@@ -332,52 +333,66 @@ function initNewQuestForm() {
   });
 }
 
-// 5b. History Sync (Tab 3)
-function initHistorySync() {
-  const userInput = /** @type {HTMLInputElement} */ (document.getElementById('sync-username-input'));
-  const syncBtn = document.getElementById('btn-sync-history');
+// 5b. Authenticated Session Sync (Tab 3)
+async function initHistorySync() {
+  const sessionUserEl = document.getElementById('auth-session-user');
+  const syncBtn = document.getElementById('btn-sync-authenticated');
   const statusEl = document.getElementById('sync-status-msg');
 
-  if (userInput && currentSettings?.leetcodeUsername) {
-    userInput.value = currentSettings.leetcodeUsername;
+  // Check login state on open
+  try {
+    const session = await checkLeetCodeSession();
+    if (sessionUserEl) {
+      if (session.loggedIn && session.username) {
+        sessionUserEl.textContent = session.username;
+        sessionUserEl.style.color = '#50fa7b';
+      } else {
+        sessionUserEl.textContent = 'NOT LOGGED IN';
+        sessionUserEl.style.color = '#ff5555';
+      }
+    }
+  } catch {
+    if (sessionUserEl) {
+      sessionUserEl.textContent = 'NOT LOGGED IN';
+      sessionUserEl.style.color = '#ff5555';
+    }
   }
 
   syncBtn?.addEventListener('click', async () => {
-    const username = userInput?.value.trim();
-    if (!username) {
-      if (statusEl) {
-        statusEl.style.display = 'block';
-        statusEl.style.color = '#ff5555';
-        statusEl.textContent = 'ENTER USERNAME FIRST';
-      }
-      return;
-    }
-
-    syncBtn.textContent = '...';
     syncBtn.setAttribute('disabled', 'true');
+    syncBtn.textContent = '⚡ SYNCING... ⚡';
     if (statusEl) {
       statusEl.style.display = 'block';
       statusEl.style.color = '#8be9fd';
-      statusEl.textContent = 'SYNCING RECENT SOLVES...';
+      statusEl.textContent = 'Connecting to LeetCode session...';
     }
 
     try {
-      const result = await syncUserHistory(username);
-      if (statusEl) {
-        statusEl.style.display = 'block';
-        statusEl.style.color = '#50fa7b';
-        statusEl.textContent = `★ SYNCED ${result.syncedCount} PROBLEMS! ★`;
+      const result = await syncAuthenticatedAccount((progress) => {
+        if (statusEl) {
+          statusEl.textContent = progress.message || `Processing... (${progress.current || 0}/${progress.total || 0})`;
+        }
+      });
+
+      if (sessionUserEl && result.username) {
+        sessionUserEl.textContent = result.username;
+        sessionUserEl.style.color = '#50fa7b';
       }
+
+      if (statusEl) {
+        statusEl.style.color = '#50fa7b';
+        statusEl.textContent = `★ SUCCESS: ${result.syncedCount} PROBLEMS SYNCED FOR [${result.username}]! ★`;
+      }
+
       await refreshHudAndViews();
     } catch (err) {
       if (statusEl) {
-        statusEl.style.display = 'block';
         statusEl.style.color = '#ff5555';
-        statusEl.textContent = `SYNC FAILED: ${err.message || 'TRY AGAIN'}`;
+        statusEl.textContent = `⚠️ SYNC FAILED: ${err.message || 'Please log in to leetcode.com in your browser.'}`;
       }
     } finally {
-      syncBtn.textContent = 'SYNC';
       syncBtn.removeAttribute('disabled');
+      syncBtn.textContent = '⚡ SYNC ALL SOLVED PROBLEMS ⚡';
     }
   });
 }

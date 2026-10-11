@@ -313,3 +313,262 @@ export async function fetchCurrentUserInfo() {
     return null;
   }
 }
+
+/**
+ * Checks if the browser has an active logged-in LeetCode session
+ */
+export async function checkLeetCodeSession() {
+  if (typeof chrome !== 'undefined' && chrome.cookies) {
+    try {
+      const cookie = await new Promise(resolve => {
+        chrome.cookies.get({ url: 'https://leetcode.com', name: 'LEETCODE_SESSION' }, resolve);
+      });
+      if (cookie && cookie.value) {
+        const userInfo = await fetchCurrentUserInfo();
+        return {
+          loggedIn: true,
+          username: userInfo?.username || 'LeetCode User'
+        };
+      }
+    } catch {
+      // Fall through to GraphQL check
+    }
+  }
+
+  const userInfo = await fetchCurrentUserInfo();
+  if (userInfo && userInfo.isSignedIn && userInfo.username) {
+    return {
+      loggedIn: true,
+      username: userInfo.username
+    };
+  }
+
+  return { loggedIn: false, username: null };
+}
+
+/**
+ * GraphQL fallback for fetching solved questions with pagination
+ */
+async function fetchSolvedProblemsViaGraphQLFallback() {
+  const query = `
+    query problemsetQuestionList($limit: Int!, $skip: Int!, $filters: QuestionListFilterInput) {
+      problemsetQuestionList: questionList(
+        limit: $limit
+        skip: $skip
+        filters: $filters
+      ) {
+        total: totalNum
+        questions: data {
+          frontendQuestionId: questionFrontendId
+          title
+          titleSlug
+          difficulty
+          status
+        }
+      }
+    }
+  `;
+
+  const allProblems = [];
+  let skip = 0;
+  const limit = 100;
+  let hasMore = true;
+
+  while (hasMore) {
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          query,
+          variables: {
+            limit,
+            skip,
+            filters: { status: 'AC' }
+          }
+        })
+      });
+
+      if (!response.ok) break;
+      const json = await response.json();
+      const data = json?.data?.problemsetQuestionList;
+      const questions = data?.questions || [];
+      if (questions.length === 0) break;
+
+      for (const q of questions) {
+        if (q && q.titleSlug) {
+          allProblems.push({
+            slug: q.titleSlug,
+            title: q.title || q.titleSlug,
+            frontendId: String(q.frontendQuestionId || '?'),
+            difficulty: q.difficulty || 'Medium',
+            url: `https://leetcode.com/problems/${q.titleSlug}/`,
+            totalAcs: 1
+          });
+        }
+      }
+
+      skip += limit;
+      if (skip >= (data?.total || 0) || questions.length < limit) {
+        hasMore = false;
+      }
+    } catch {
+      break;
+    }
+  }
+
+  return allProblems;
+}
+
+/**
+ * Fetches ALL problems marked as "AC" (Accepted) for the currently logged-in LeetCode session.
+ * Does not require guessing or inputting arbitrary usernames.
+ */
+export async function fetchAllSolvedProblemsFromSession() {
+  const userInfo = await fetchCurrentUserInfo();
+
+  try {
+    const response = await fetch('https://leetcode.com/api/problems/all/', {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        'Accept': 'application/json'
+      }
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const username = data?.user_name || userInfo?.username;
+
+      if (username) {
+        const statPairs = Array.isArray(data?.stat_status_pairs) ? data.stat_status_pairs : [];
+        const solvedList = [];
+
+        for (const item of statPairs) {
+          if (item && item.status === 'ac' && item.stat) {
+            const slug = item.stat.question__title_slug;
+            if (!slug) continue;
+            const level = item.difficulty?.level;
+            const difficulty = level === 1 ? 'Easy' : level === 3 ? 'Hard' : 'Medium';
+            solvedList.push({
+              slug,
+              title: item.stat.question__title || slug,
+              frontendId: String(item.stat.frontend_question_id || item.stat.question_id || '?'),
+              difficulty,
+              url: `https://leetcode.com/problems/${slug}/`,
+              totalAcs: item.stat.total_acs || 0
+            });
+          }
+        }
+
+        if (solvedList.length > 0 || (data.num_solved !== undefined && data.num_solved === 0)) {
+          return {
+            username,
+            numSolved: data.num_solved !== undefined ? data.num_solved : solvedList.length,
+            solvedProblems: solvedList
+          };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[LeetRecall] api/problems/all/ failed, attempting GraphQL fallback:', err);
+  }
+
+  // GraphQL fallback
+  if (userInfo && userInfo.isSignedIn && userInfo.username) {
+    const solvedList = await fetchSolvedProblemsViaGraphQLFallback();
+    return {
+      username: userInfo.username,
+      numSolved: solvedList.length,
+      solvedProblems: solvedList
+    };
+  }
+
+  throw new Error('Not logged into LeetCode. Please log into leetcode.com in your browser first!');
+}
+
+/**
+ * Fetches authenticated user's submission history with pagination,
+ * mapping problem slugs to an array of ISO timestamp strings.
+ */
+export async function fetchUserSubmissionHistory(maxPages = 15, pageSize = 50) {
+  const query = `
+    query submissionList($offset: Int!, $limit: Int!, $lastKey: String) {
+      submissionList(offset: $offset, limit: $limit, lastKey: $lastKey) {
+        lastKey
+        hasNext
+        submissions {
+          id
+          statusDisplay
+          lang
+          runtime
+          timestamp
+          url
+          title
+          titleSlug
+        }
+      }
+    }
+  `;
+
+  const map = new Map();
+  let offset = 0;
+  let lastKey = null;
+
+  for (let page = 0; page < maxPages; page++) {
+    try {
+      const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          query,
+          variables: { offset, limit: pageSize, lastKey }
+        })
+      });
+
+      if (!response.ok) break;
+      const json = await response.json();
+      const listData = json?.data?.submissionList;
+      if (!listData || !Array.isArray(listData.submissions) || listData.submissions.length === 0) {
+        break;
+      }
+
+      for (const sub of listData.submissions) {
+        if (!sub || (sub.statusDisplay !== 'Accepted' && sub.statusDisplay !== 'ac')) {
+          continue;
+        }
+
+        let slug = sub.titleSlug;
+        if (!slug && sub.url) {
+          slug = parseSlugFromUrl(sub.url);
+        }
+        if (!slug) continue;
+        slug = slug.toLowerCase();
+
+        const ts = parseInt(sub.timestamp, 10);
+        const iso = !isNaN(ts) ? new Date(ts * 1000).toISOString() : new Date().toISOString();
+
+        if (!map.has(slug)) {
+          map.set(slug, []);
+        }
+        map.get(slug).push(iso);
+      }
+
+      if (!listData.hasNext) break;
+      lastKey = listData.lastKey || null;
+      offset += pageSize;
+    } catch {
+      break;
+    }
+  }
+
+  return map;
+}

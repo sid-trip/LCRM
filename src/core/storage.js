@@ -5,7 +5,12 @@
 
 import { calculateNextReview, reconstructScheduleFromHistory, DEFAULT_SETTINGS, RECALL_RATINGS } from './srs.js';
 import { isDue, calculateStreak } from './dateUtils.js';
-import { fetchUserRecentSubmissions, fetchProblemDetails } from './leetcode.js';
+import {
+  fetchAllSolvedProblemsFromSession,
+  fetchUserSubmissionHistory,
+  fetchUserRecentSubmissions,
+  fetchProblemDetails
+} from './leetcode.js';
 
 const STORAGE_KEYS = {
   PROBLEMS: 'leetrepeat_problems',
@@ -259,67 +264,173 @@ export async function logReview({
 /**
  * Bulk syncs user's recent accepted LeetCode submissions and reconstructs SRS schedules
  */
-export async function syncUserHistory(username) {
-  if (!username) throw new Error('Username is required for history sync');
-  const cleanUsername = username.trim();
+/**
+ * Fully syncs ALL solved problems directly from the active logged-in LeetCode session in the browser.
+ * Extracts every problem with status === 'ac' (e.g. 309+ problems), fetches submission timestamps,
+ * and sets up progressive spaced repetition schedules.
+ */
+export async function syncAuthenticatedAccount(onProgress = null) {
+  if (onProgress) {
+    onProgress({ stage: 'CONNECTING', message: 'Detecting logged-in LeetCode session...' });
+  }
 
-  const recent = await fetchUserRecentSubmissions(cleanUsername, 50);
-  if (!recent || recent.length === 0) {
-    return { syncedCount: 0, problems: [] };
+  // 1. Fetch all solved problems from active session
+  const { username, numSolved, solvedProblems } = await fetchAllSolvedProblemsFromSession();
+
+  if (!solvedProblems || solvedProblems.length === 0) {
+    return {
+      username,
+      totalSolved: numSolved || 0,
+      syncedCount: 0,
+      problems: []
+    };
+  }
+
+  if (onProgress) {
+    onProgress({
+      stage: 'FETCHING_DATES',
+      total: solvedProblems.length,
+      username,
+      message: `Found ${solvedProblems.length} solved problems for [${username}]. Syncing timestamps...`
+    });
+  }
+
+  // 2. Fetch authenticated user's submission timestamps across pages
+  let submissionsBySlug = new Map();
+  try {
+    submissionsBySlug = await fetchUserSubmissionHistory(15, 50);
+  } catch (err) {
+    console.warn('[LeetRecall] Could not fetch detailed submission timestamps:', err);
   }
 
   const settings = await getSettings();
   const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
 
-  // Group by slug
-  const grouped = new Map();
-  for (const item of recent) {
-    if (!item.slug) continue;
-    const slug = item.slug.toLowerCase();
-    if (!grouped.has(slug)) {
-      grouped.set(slug, {
-        title: item.title,
-        dates: []
-      });
-    }
-    grouped.get(slug).dates.push(item.date);
-  }
-
+  // 3. Batch save all solved problems with SRS schedule
   const updatedList = [];
-  for (const [slug, { title, dates }] of grouped.entries()) {
-    let existing = await getProblem(slug);
-    let problemMeta = null;
+  const existingMap = await getProblems();
+  let count = 0;
 
-    if (!existing) {
-      try {
-        problemMeta = await fetchProblemDetails(slug);
-      } catch {
-        problemMeta = { slug, title: title || slug, difficulty: 'Medium' };
-      }
-    }
+  for (const prob of solvedProblems) {
+    count++;
+    const slug = prob.slug.toLowerCase();
+    const existing = existingMap[slug];
 
-    const allDates = Array.from(new Set([...(existing?.pastSolveDates || []), ...dates]));
+    const fetchedDates = submissionsBySlug.get(slug) || [];
+    const allDates = Array.from(new Set([
+      ...(existing?.pastSolveDates || []),
+      ...fetchedDates
+    ]));
+
     const srsState = reconstructScheduleFromHistory(allDates, settings, defaultRating);
 
     const problemToSave = {
       ...(existing || {}),
       slug,
-      title: existing?.title || problemMeta?.title || title || slug,
-      frontendId: existing?.frontendId || problemMeta?.frontendId || '?',
-      difficulty: existing?.difficulty || problemMeta?.difficulty || 'Medium',
-      topicTags: existing?.topicTags || problemMeta?.topicTags || [],
-      url: existing?.url || problemMeta?.url || `https://leetcode.com/problems/${slug}/`,
-      pastSolveDates: allDates,
+      title: prob.title,
+      frontendId: prob.frontendId,
+      difficulty: prob.difficulty,
+      topicTags: existing?.topicTags || [],
+      url: prob.url,
+      pastSolveDates: allDates.length > 0 ? allDates : [new Date().toISOString()],
       ...srsState
     };
 
-    await saveProblem(problemToSave);
+    existingMap[slug] = problemToSave;
     updatedList.push(problemToSave);
+
+    if (onProgress && (count % 25 === 0 || count === solvedProblems.length)) {
+      onProgress({
+        stage: 'SAVING',
+        current: count,
+        total: solvedProblems.length,
+        username,
+        message: `Importing ${count} / ${solvedProblems.length} quests...`
+      });
+    }
   }
 
-  await saveSettings({ leetcodeUsername: cleanUsername });
+  // Batch persist all problems in one operation for performance
+  await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
+  await saveSettings({ leetcodeUsername: username });
 
-  return { syncedCount: updatedList.length, problems: updatedList };
+  return {
+    username,
+    totalSolved: solvedProblems.length,
+    syncedCount: updatedList.length,
+    problems: updatedList
+  };
+}
+
+/**
+ * Syncs user history - prefers authenticated session sync, with optional username fallback.
+ */
+export async function syncUserHistory(username = null, onProgress = null) {
+  try {
+    return await syncAuthenticatedAccount(onProgress);
+  } catch (err) {
+    if (!username) throw err;
+    const cleanUsername = username.trim();
+    const recent = await fetchUserRecentSubmissions(cleanUsername, 50);
+    if (!recent || recent.length === 0) {
+      return { syncedCount: 0, problems: [] };
+    }
+
+    const settings = await getSettings();
+    const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
+
+    const grouped = new Map();
+    for (const item of recent) {
+      if (!item.slug) continue;
+      const slug = item.slug.toLowerCase();
+      if (!grouped.has(slug)) {
+        grouped.set(slug, {
+          title: item.title,
+          dates: []
+        });
+      }
+      grouped.get(slug).dates.push(item.date);
+    }
+
+    const updatedList = [];
+    const existingMap = await getProblems();
+
+    for (const [slug, { title, dates }] of grouped.entries()) {
+      let existing = existingMap[slug];
+      let problemMeta = null;
+
+      if (!existing) {
+        try {
+          problemMeta = await fetchProblemDetails(slug);
+        } catch {
+          problemMeta = { slug, title: title || slug, difficulty: 'Medium' };
+        }
+      }
+
+      const allDates = Array.from(new Set([...(existing?.pastSolveDates || []), ...dates]));
+      const srsState = reconstructScheduleFromHistory(allDates, settings, defaultRating);
+
+      const problemToSave = {
+        ...(existing || {}),
+        slug,
+        title: existing?.title || problemMeta?.title || title || slug,
+        frontendId: existing?.frontendId || problemMeta?.frontendId || '?',
+        difficulty: existing?.difficulty || problemMeta?.difficulty || 'Medium',
+        topicTags: existing?.topicTags || problemMeta?.topicTags || [],
+        url: existing?.url || problemMeta?.url || `https://leetcode.com/problems/${slug}/`,
+        pastSolveDates: allDates,
+        ...srsState
+      };
+
+      existingMap[slug] = problemToSave;
+      updatedList.push(problemToSave);
+    }
+
+    await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
+    await saveSettings({ leetcodeUsername: cleanUsername });
+
+    return { syncedCount: updatedList.length, problems: updatedList };
+  }
 }
 
 /**

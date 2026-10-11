@@ -8,6 +8,7 @@
     "alarms",
     "notifications",
     "tabs",
+    "cookies",
     "unlimitedStorage"
   ],
   "host_permissions": [

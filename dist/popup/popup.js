@@ -340,15 +340,13 @@ query getQuestionDetail($titleSlug: String!) {
       };
     }
   }
-  async function fetchUserRecentSubmissions(username, limit = 30) {
-    if (!username) return [];
+  async function fetchCurrentUserInfo() {
     const query = `
-    query recentAcSubmissions($username: String!, $limit: Int!) {
-      recentAcSubmissionList(username: $username, limit: $limit) {
-        id
-        title
-        titleSlug
-        timestamp
+    query globalData {
+      userStatus {
+        isSignedIn
+        username
+        userSlug
       }
     }
   `;
@@ -359,29 +357,237 @@ query getQuestionDetail($titleSlug: String!) {
           "Content-Type": "application/json",
           "Accept": "application/json"
         },
-        body: JSON.stringify({
-          query,
-          variables: { username: username.trim(), limit }
-        })
+        credentials: "include",
+        body: JSON.stringify({ query })
       });
-      if (!response.ok) return [];
+      if (!response.ok) return null;
       const json = await response.json();
-      const list = json?.data?.recentAcSubmissionList;
-      if (!Array.isArray(list)) return [];
-      return list.map((item) => {
-        const ts = parseInt(item.timestamp, 10);
+      const status = json?.data?.userStatus;
+      if (status && status.isSignedIn && status.username) {
         return {
-          id: item.id,
-          title: item.title,
-          slug: item.titleSlug,
-          timestamp: ts,
-          date: !isNaN(ts) ? new Date(ts * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+          username: status.username,
+          userSlug: status.userSlug
         };
-      });
-    } catch (err) {
-      console.warn("[LeetRecall] Could not fetch user recent submissions:", err);
-      return [];
+      }
+      return null;
+    } catch {
+      return null;
     }
+  }
+  async function checkLeetCodeSession() {
+    if (typeof chrome !== "undefined" && chrome.cookies) {
+      try {
+        const cookie = await new Promise((resolve) => {
+          chrome.cookies.get({ url: "https://leetcode.com", name: "LEETCODE_SESSION" }, resolve);
+        });
+        if (cookie && cookie.value) {
+          const userInfo2 = await fetchCurrentUserInfo();
+          return {
+            loggedIn: true,
+            username: userInfo2?.username || "LeetCode User"
+          };
+        }
+      } catch {
+      }
+    }
+    const userInfo = await fetchCurrentUserInfo();
+    if (userInfo && userInfo.isSignedIn && userInfo.username) {
+      return {
+        loggedIn: true,
+        username: userInfo.username
+      };
+    }
+    return { loggedIn: false, username: null };
+  }
+  async function fetchSolvedProblemsViaGraphQLFallback() {
+    const query = `
+    query problemsetQuestionList($limit: Int!, $skip: Int!, $filters: QuestionListFilterInput) {
+      problemsetQuestionList: questionList(
+        limit: $limit
+        skip: $skip
+        filters: $filters
+      ) {
+        total: totalNum
+        questions: data {
+          frontendQuestionId: questionFrontendId
+          title
+          titleSlug
+          difficulty
+          status
+        }
+      }
+    }
+  `;
+    const allProblems = [];
+    let skip = 0;
+    const limit = 100;
+    let hasMore = true;
+    while (hasMore) {
+      try {
+        const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            query,
+            variables: {
+              limit,
+              skip,
+              filters: { status: "AC" }
+            }
+          })
+        });
+        if (!response.ok) break;
+        const json = await response.json();
+        const data = json?.data?.problemsetQuestionList;
+        const questions = data?.questions || [];
+        if (questions.length === 0) break;
+        for (const q of questions) {
+          if (q && q.titleSlug) {
+            allProblems.push({
+              slug: q.titleSlug,
+              title: q.title || q.titleSlug,
+              frontendId: String(q.frontendQuestionId || "?"),
+              difficulty: q.difficulty || "Medium",
+              url: `https://leetcode.com/problems/${q.titleSlug}/`,
+              totalAcs: 1
+            });
+          }
+        }
+        skip += limit;
+        if (skip >= (data?.total || 0) || questions.length < limit) {
+          hasMore = false;
+        }
+      } catch {
+        break;
+      }
+    }
+    return allProblems;
+  }
+  async function fetchAllSolvedProblemsFromSession() {
+    const userInfo = await fetchCurrentUserInfo();
+    try {
+      const response = await fetch("https://leetcode.com/api/problems/all/", {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          "Accept": "application/json"
+        }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        const username = data?.user_name || userInfo?.username;
+        if (username) {
+          const statPairs = Array.isArray(data?.stat_status_pairs) ? data.stat_status_pairs : [];
+          const solvedList = [];
+          for (const item of statPairs) {
+            if (item && item.status === "ac" && item.stat) {
+              const slug = item.stat.question__title_slug;
+              if (!slug) continue;
+              const level = item.difficulty?.level;
+              const difficulty = level === 1 ? "Easy" : level === 3 ? "Hard" : "Medium";
+              solvedList.push({
+                slug,
+                title: item.stat.question__title || slug,
+                frontendId: String(item.stat.frontend_question_id || item.stat.question_id || "?"),
+                difficulty,
+                url: `https://leetcode.com/problems/${slug}/`,
+                totalAcs: item.stat.total_acs || 0
+              });
+            }
+          }
+          if (solvedList.length > 0 || data.num_solved !== void 0 && data.num_solved === 0) {
+            return {
+              username,
+              numSolved: data.num_solved !== void 0 ? data.num_solved : solvedList.length,
+              solvedProblems: solvedList
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[LeetRecall] api/problems/all/ failed, attempting GraphQL fallback:", err);
+    }
+    if (userInfo && userInfo.isSignedIn && userInfo.username) {
+      const solvedList = await fetchSolvedProblemsViaGraphQLFallback();
+      return {
+        username: userInfo.username,
+        numSolved: solvedList.length,
+        solvedProblems: solvedList
+      };
+    }
+    throw new Error("Not logged into LeetCode. Please log into leetcode.com in your browser first!");
+  }
+  async function fetchUserSubmissionHistory(maxPages = 15, pageSize = 50) {
+    const query = `
+    query submissionList($offset: Int!, $limit: Int!, $lastKey: String) {
+      submissionList(offset: $offset, limit: $limit, lastKey: $lastKey) {
+        lastKey
+        hasNext
+        submissions {
+          id
+          statusDisplay
+          lang
+          runtime
+          timestamp
+          url
+          title
+          titleSlug
+        }
+      }
+    }
+  `;
+    const map = /* @__PURE__ */ new Map();
+    let offset = 0;
+    let lastKey = null;
+    for (let page = 0; page < maxPages; page++) {
+      try {
+        const response = await fetch(LEETCODE_GRAPHQL_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            query,
+            variables: { offset, limit: pageSize, lastKey }
+          })
+        });
+        if (!response.ok) break;
+        const json = await response.json();
+        const listData = json?.data?.submissionList;
+        if (!listData || !Array.isArray(listData.submissions) || listData.submissions.length === 0) {
+          break;
+        }
+        for (const sub of listData.submissions) {
+          if (!sub || sub.statusDisplay !== "Accepted" && sub.statusDisplay !== "ac") {
+            continue;
+          }
+          let slug = sub.titleSlug;
+          if (!slug && sub.url) {
+            slug = parseSlugFromUrl(sub.url);
+          }
+          if (!slug) continue;
+          slug = slug.toLowerCase();
+          const ts = parseInt(sub.timestamp, 10);
+          const iso = !isNaN(ts) ? new Date(ts * 1e3).toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+          if (!map.has(slug)) {
+            map.set(slug, []);
+          }
+          map.get(slug).push(iso);
+        }
+        if (!listData.hasNext) break;
+        lastKey = listData.lastKey || null;
+        offset += pageSize;
+      } catch {
+        break;
+      }
+    }
+    return map;
   }
 
   // src/core/storage.js
@@ -541,56 +747,79 @@ query getQuestionDetail($titleSlug: String!) {
     await setToStorage(STORAGE_KEYS.REVIEWS, history);
     return { problem, reviewEntry, srsUpdate };
   }
-  async function syncUserHistory(username) {
-    if (!username) throw new Error("Username is required for history sync");
-    const cleanUsername = username.trim();
-    const recent = await fetchUserRecentSubmissions(cleanUsername, 50);
-    if (!recent || recent.length === 0) {
-      return { syncedCount: 0, problems: [] };
+  async function syncAuthenticatedAccount(onProgress = null) {
+    if (onProgress) {
+      onProgress({ stage: "CONNECTING", message: "Detecting logged-in LeetCode session..." });
+    }
+    const { username, numSolved, solvedProblems } = await fetchAllSolvedProblemsFromSession();
+    if (!solvedProblems || solvedProblems.length === 0) {
+      return {
+        username,
+        totalSolved: numSolved || 0,
+        syncedCount: 0,
+        problems: []
+      };
+    }
+    if (onProgress) {
+      onProgress({
+        stage: "FETCHING_DATES",
+        total: solvedProblems.length,
+        username,
+        message: `Found ${solvedProblems.length} solved problems for [${username}]. Syncing timestamps...`
+      });
+    }
+    let submissionsBySlug = /* @__PURE__ */ new Map();
+    try {
+      submissionsBySlug = await fetchUserSubmissionHistory(15, 50);
+    } catch (err) {
+      console.warn("[LeetRecall] Could not fetch detailed submission timestamps:", err);
     }
     const settings = await getSettings();
     const defaultRating = settings.defaultRecallRating || RECALL_RATINGS.GOOD;
-    const grouped = /* @__PURE__ */ new Map();
-    for (const item of recent) {
-      if (!item.slug) continue;
-      const slug = item.slug.toLowerCase();
-      if (!grouped.has(slug)) {
-        grouped.set(slug, {
-          title: item.title,
-          dates: []
-        });
-      }
-      grouped.get(slug).dates.push(item.date);
-    }
     const updatedList = [];
-    for (const [slug, { title, dates }] of grouped.entries()) {
-      let existing = await getProblem(slug);
-      let problemMeta = null;
-      if (!existing) {
-        try {
-          problemMeta = await fetchProblemDetails(slug);
-        } catch {
-          problemMeta = { slug, title: title || slug, difficulty: "Medium" };
-        }
-      }
-      const allDates = Array.from(/* @__PURE__ */ new Set([...existing?.pastSolveDates || [], ...dates]));
+    const existingMap = await getProblems();
+    let count = 0;
+    for (const prob of solvedProblems) {
+      count++;
+      const slug = prob.slug.toLowerCase();
+      const existing = existingMap[slug];
+      const fetchedDates = submissionsBySlug.get(slug) || [];
+      const allDates = Array.from(/* @__PURE__ */ new Set([
+        ...existing?.pastSolveDates || [],
+        ...fetchedDates
+      ]));
       const srsState = reconstructScheduleFromHistory(allDates, settings, defaultRating);
       const problemToSave = {
         ...existing || {},
         slug,
-        title: existing?.title || problemMeta?.title || title || slug,
-        frontendId: existing?.frontendId || problemMeta?.frontendId || "?",
-        difficulty: existing?.difficulty || problemMeta?.difficulty || "Medium",
-        topicTags: existing?.topicTags || problemMeta?.topicTags || [],
-        url: existing?.url || problemMeta?.url || `https://leetcode.com/problems/${slug}/`,
-        pastSolveDates: allDates,
+        title: prob.title,
+        frontendId: prob.frontendId,
+        difficulty: prob.difficulty,
+        topicTags: existing?.topicTags || [],
+        url: prob.url,
+        pastSolveDates: allDates.length > 0 ? allDates : [(/* @__PURE__ */ new Date()).toISOString()],
         ...srsState
       };
-      await saveProblem(problemToSave);
+      existingMap[slug] = problemToSave;
       updatedList.push(problemToSave);
+      if (onProgress && (count % 25 === 0 || count === solvedProblems.length)) {
+        onProgress({
+          stage: "SAVING",
+          current: count,
+          total: solvedProblems.length,
+          username,
+          message: `Importing ${count} / ${solvedProblems.length} quests...`
+        });
+      }
     }
-    await saveSettings({ leetcodeUsername: cleanUsername });
-    return { syncedCount: updatedList.length, problems: updatedList };
+    await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
+    await saveSettings({ leetcodeUsername: username });
+    return {
+      username,
+      totalSolved: solvedProblems.length,
+      syncedCount: updatedList.length,
+      problems: updatedList
+    };
   }
   async function getStats(referenceDate = /* @__PURE__ */ new Date()) {
     const problems = await getAllProblemsList();
@@ -950,50 +1179,58 @@ query getQuestionDetail($titleSlug: String!) {
       await refreshHudAndViews();
     });
   }
-  function initHistorySync() {
-    const userInput = (
-      /** @type {HTMLInputElement} */
-      document.getElementById("sync-username-input")
-    );
-    const syncBtn = document.getElementById("btn-sync-history");
+  async function initHistorySync() {
+    const sessionUserEl = document.getElementById("auth-session-user");
+    const syncBtn = document.getElementById("btn-sync-authenticated");
     const statusEl = document.getElementById("sync-status-msg");
-    if (userInput && currentSettings?.leetcodeUsername) {
-      userInput.value = currentSettings.leetcodeUsername;
+    try {
+      const session = await checkLeetCodeSession();
+      if (sessionUserEl) {
+        if (session.loggedIn && session.username) {
+          sessionUserEl.textContent = session.username;
+          sessionUserEl.style.color = "#50fa7b";
+        } else {
+          sessionUserEl.textContent = "NOT LOGGED IN";
+          sessionUserEl.style.color = "#ff5555";
+        }
+      }
+    } catch {
+      if (sessionUserEl) {
+        sessionUserEl.textContent = "NOT LOGGED IN";
+        sessionUserEl.style.color = "#ff5555";
+      }
     }
     syncBtn?.addEventListener("click", async () => {
-      const username = userInput?.value.trim();
-      if (!username) {
-        if (statusEl) {
-          statusEl.style.display = "block";
-          statusEl.style.color = "#ff5555";
-          statusEl.textContent = "ENTER USERNAME FIRST";
-        }
-        return;
-      }
-      syncBtn.textContent = "...";
       syncBtn.setAttribute("disabled", "true");
+      syncBtn.textContent = "\u26A1 SYNCING... \u26A1";
       if (statusEl) {
         statusEl.style.display = "block";
         statusEl.style.color = "#8be9fd";
-        statusEl.textContent = "SYNCING RECENT SOLVES...";
+        statusEl.textContent = "Connecting to LeetCode session...";
       }
       try {
-        const result = await syncUserHistory(username);
+        const result = await syncAuthenticatedAccount((progress) => {
+          if (statusEl) {
+            statusEl.textContent = progress.message || `Processing... (${progress.current || 0}/${progress.total || 0})`;
+          }
+        });
+        if (sessionUserEl && result.username) {
+          sessionUserEl.textContent = result.username;
+          sessionUserEl.style.color = "#50fa7b";
+        }
         if (statusEl) {
-          statusEl.style.display = "block";
           statusEl.style.color = "#50fa7b";
-          statusEl.textContent = `\u2605 SYNCED ${result.syncedCount} PROBLEMS! \u2605`;
+          statusEl.textContent = `\u2605 SUCCESS: ${result.syncedCount} PROBLEMS SYNCED FOR [${result.username}]! \u2605`;
         }
         await refreshHudAndViews();
       } catch (err) {
         if (statusEl) {
-          statusEl.style.display = "block";
           statusEl.style.color = "#ff5555";
-          statusEl.textContent = `SYNC FAILED: ${err.message || "TRY AGAIN"}`;
+          statusEl.textContent = `\u26A0\uFE0F SYNC FAILED: ${err.message || "Please log in to leetcode.com in your browser."}`;
         }
       } finally {
-        syncBtn.textContent = "SYNC";
         syncBtn.removeAttribute("disabled");
+        syncBtn.textContent = "\u26A1 SYNC ALL SOLVED PROBLEMS \u26A1";
       }
     });
   }
