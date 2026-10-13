@@ -27,6 +27,12 @@
     const ref = startOfDay(referenceDate);
     return target.getTime() <= ref.getTime();
   }
+  function isOverdue(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
+    if (!dueDate) return false;
+    const target = startOfDay(new Date(dueDate));
+    const ref = startOfDay(referenceDate);
+    return target.getTime() < ref.getTime();
+  }
   function getDueCategory(dueDate, referenceDate = /* @__PURE__ */ new Date()) {
     if (!dueDate) return "upcoming";
     const target = startOfDay(new Date(dueDate)).getTime();
@@ -149,6 +155,12 @@
     leetcodeUsername: "",
     maxDailyReviews: 10,
     // Max number of due reviews presented per day to avoid backlog shock
+    dynamicRestDaysEnabled: true,
+    // Earn dynamic rest days based on consistency
+    restDayThresholdCount: 20,
+    // Solved at least 20 quests in 3-day window (out of 30)
+    restDayWindowDays: 3,
+    // 3-day evaluation window
     theme: "dark",
     targetDailyReviews: 5
   };
@@ -646,12 +658,14 @@ query getQuestionDetail($titleSlug: String!) {
   var STORAGE_KEYS = {
     PROBLEMS: "leetrepeat_problems",
     SETTINGS: "leetrepeat_settings",
-    REVIEWS: "leetrepeat_reviews_history"
+    REVIEWS: "leetrepeat_reviews_history",
+    DAILY_SESSION: "leetrepeat_daily_session"
   };
   var memoryStore = {
     [STORAGE_KEYS.PROBLEMS]: {},
     [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
-    [STORAGE_KEYS.REVIEWS]: []
+    [STORAGE_KEYS.REVIEWS]: [],
+    [STORAGE_KEYS.DAILY_SESSION]: null
   };
   function isChromeStorageAvailable() {
     return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
@@ -707,19 +721,225 @@ query getQuestionDetail($titleSlug: String!) {
     notifyBackgroundUpdate();
     return updated;
   }
-  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date(), applyLimit = true) {
-    const problemsList = await getAllProblemsList();
+  async function getRestDayStatus(referenceDate = /* @__PURE__ */ new Date()) {
     const settings = await getSettings();
-    const maxDaily = settings?.maxDailyReviews !== void 0 ? settings.maxDailyReviews : 10;
-    const dueList = problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
-    if (applyLimit && maxDaily > 0 && dueList.length > maxDaily) {
-      return dueList.slice(0, maxDaily);
+    const enabled = settings.dynamicRestDaysEnabled !== false;
+    const quota = settings.maxDailyReviews !== void 0 ? settings.maxDailyReviews : 10;
+    const windowDays = settings.restDayWindowDays || 3;
+    const target3Day = quota * windowDays;
+    const threshold = settings.restDayThresholdCount !== void 0 ? settings.restDayThresholdCount : Math.round(target3Day * 0.67);
+    if (!enabled) {
+      return {
+        enabled: false,
+        isRestDay: false,
+        earnedRestDay: false,
+        solvedInWindow: 0,
+        targetInWindow: target3Day,
+        threshold,
+        percentage: 0,
+        windowDays
+      };
     }
-    return dueList;
+    const ref = startOfDay(referenceDate);
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const windowStart = ref.getTime() - windowDays * oneDayMs;
+    const windowEnd = ref.getTime();
+    const history = await getReviewHistory();
+    let solvedInWindow = 0;
+    for (const r of history) {
+      const t = new Date(r.date || r.timestamp).getTime();
+      if (t >= windowStart && t < windowEnd) {
+        solvedInWindow++;
+      }
+    }
+    const earnedRestDay = solvedInWindow >= threshold;
+    const percentage = target3Day > 0 ? Math.round(solvedInWindow / target3Day * 100) : 0;
+    const session = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+    const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
+    const manuallyUnlocked = Boolean(session && session.date === todayStr && session.manuallyUnlocked);
+    const isRestDay = earnedRestDay && !manuallyUnlocked;
+    return {
+      enabled,
+      isRestDay,
+      earnedRestDay,
+      manuallyUnlocked,
+      solvedInWindow,
+      targetInWindow: target3Day,
+      threshold,
+      percentage,
+      windowDays
+    };
+  }
+  async function unlockRestDay(referenceDate = /* @__PURE__ */ new Date()) {
+    const ref = startOfDay(referenceDate);
+    const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
+    const session = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+    if (session && session.date === todayStr) {
+      session.manuallyUnlocked = true;
+      session.isRestDay = false;
+      session.isGenerated = false;
+      session.slugs = [];
+      await setToStorage(STORAGE_KEYS.DAILY_SESSION, session);
+    }
+    const unlockedSession = await getDailySession(referenceDate, true);
+    notifyBackgroundUpdate();
+    return unlockedSession;
+  }
+  async function getDailySession(referenceDate = /* @__PURE__ */ new Date(), forceUnlock = false) {
+    const ref = startOfDay(referenceDate);
+    const todayStr = `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`;
+    const settings = await getSettings();
+    const quota = settings?.maxDailyReviews !== void 0 ? settings.maxDailyReviews : 10;
+    const problemsMap = await getProblems();
+    const allProblems = Object.values(problemsMap);
+    let session = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+    const restStatus = await getRestDayStatus(referenceDate);
+    if (!forceUnlock && restStatus.isRestDay) {
+      const restSession = {
+        date: todayStr,
+        quota,
+        slugs: [],
+        rolloverSlugs: [],
+        isRestDay: true,
+        isGenerated: false,
+        manuallyUnlocked: false
+      };
+      if (!session || session.date !== todayStr || !session.isRestDay) {
+        await setToStorage(STORAGE_KEYS.DAILY_SESSION, restSession);
+      }
+      return {
+        date: todayStr,
+        quota,
+        sessionSlugs: [],
+        activeProblems: [],
+        completedProblems: [],
+        isRestDay: true,
+        restStatus
+      };
+    }
+    if (session && session.date === todayStr && Array.isArray(session.slugs) && !session.isRestDay && (session.isGenerated || session.slugs.length > 0)) {
+      const validSlugs = session.slugs.filter((slug) => Boolean(problemsMap[slug]));
+      const activeProblems2 = [];
+      const completedProblems2 = [];
+      for (const slug of validSlugs) {
+        const prob = problemsMap[slug];
+        if (isReviewedToday(prob, referenceDate)) {
+          completedProblems2.push(prob);
+        } else {
+          activeProblems2.push(prob);
+        }
+      }
+      return {
+        date: todayStr,
+        quota,
+        sessionSlugs: validSlugs,
+        activeProblems: activeProblems2,
+        completedProblems: completedProblems2,
+        isRestDay: false,
+        restStatus
+      };
+    }
+    const rolloverSlugs = [];
+    const candidateRolloverSet = /* @__PURE__ */ new Set();
+    const prevDate = session && session.date && session.date !== todayStr ? /* @__PURE__ */ new Date(session.date + "T12:00:00Z") : null;
+    if (session && session.date !== todayStr && Array.isArray(session.slugs)) {
+      for (const slug of session.slugs) {
+        const prob = problemsMap[slug];
+        if (!prob) continue;
+        const wasReviewedInPrev = prevDate ? isReviewedToday(prob, prevDate) : false;
+        const isReviewedNow = isReviewedToday(prob, referenceDate);
+        if (!wasReviewedInPrev && !isReviewedNow && isDue(prob.nextReviewDate, referenceDate)) {
+          if (!candidateRolloverSet.has(slug)) {
+            candidateRolloverSet.add(slug);
+            rolloverSlugs.push(slug);
+          }
+        }
+      }
+    }
+    const allOverdue = allProblems.filter((p) => isOverdue(p.nextReviewDate, referenceDate) && !isReviewedToday(p, referenceDate) && !candidateRolloverSet.has(p.slug)).sort((a, b) => {
+      const timeDiff = new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return (a.repetitions || 0) - (b.repetitions || 0);
+    });
+    for (const p of allOverdue) {
+      if (rolloverSlugs.length >= quota) break;
+      candidateRolloverSet.add(p.slug);
+      rolloverSlugs.push(p.slug);
+    }
+    const cappedRolloverSlugs = rolloverSlugs.slice(0, quota);
+    const slotsLeft = Math.max(0, quota - cappedRolloverSlugs.length);
+    const newerSlugs = [];
+    if (slotsLeft > 0) {
+      const dueTodayCandidates = allProblems.filter((p) => isDue(p.nextReviewDate, referenceDate) && !candidateRolloverSet.has(p.slug) && !isReviewedToday(p, referenceDate)).sort((a, b) => {
+        const timeDiff = new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime();
+        if (timeDiff !== 0) return timeDiff;
+        return (a.repetitions || 0) - (b.repetitions || 0);
+      });
+      for (const p of dueTodayCandidates) {
+        if (newerSlugs.length >= slotsLeft) break;
+        newerSlugs.push(p.slug);
+      }
+    }
+    const finalSessionSlugs = [...cappedRolloverSlugs, ...newerSlugs];
+    const newSessionData = {
+      date: todayStr,
+      quota,
+      slugs: finalSessionSlugs,
+      rolloverSlugs: cappedRolloverSlugs,
+      isRestDay: false,
+      isGenerated: true,
+      manuallyUnlocked: Boolean(forceUnlock || session && session.manuallyUnlocked)
+    };
+    await setToStorage(STORAGE_KEYS.DAILY_SESSION, newSessionData);
+    const activeProblems = [];
+    const completedProblems = [];
+    for (const slug of finalSessionSlugs) {
+      const prob = problemsMap[slug];
+      if (!prob) continue;
+      if (isReviewedToday(prob, referenceDate)) {
+        completedProblems.push(prob);
+      } else {
+        activeProblems.push(prob);
+      }
+    }
+    return {
+      date: todayStr,
+      quota,
+      sessionSlugs: finalSessionSlugs,
+      activeProblems,
+      completedProblems,
+      isRestDay: false,
+      restStatus
+    };
+  }
+  async function addExtraQuestsToDailySession(count = 5, referenceDate = /* @__PURE__ */ new Date()) {
+    const session = await getDailySession(referenceDate);
+    const problemsMap = await getProblems();
+    const allProblems = Object.values(problemsMap);
+    const existingSet = new Set(session.sessionSlugs);
+    const nextDue = allProblems.filter((p) => isDue(p.nextReviewDate, referenceDate) && !existingSet.has(p.slug) && !isReviewedToday(p, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime()).slice(0, count);
+    if (nextDue.length > 0) {
+      const newSlugs = [...session.sessionSlugs, ...nextDue.map((p) => p.slug)];
+      const storedSession = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+      if (storedSession) {
+        storedSession.slugs = newSlugs;
+        await setToStorage(STORAGE_KEYS.DAILY_SESSION, storedSession);
+        notifyBackgroundUpdate();
+      }
+    }
+    return getDailySession(referenceDate);
+  }
+  async function getDueProblems(referenceDate = /* @__PURE__ */ new Date(), applyLimit = true) {
+    if (applyLimit) {
+      const session = await getDailySession(referenceDate);
+      return session.activeProblems;
+    }
+    const problemsList = await getAllProblemsList();
+    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).sort((a, b) => new Date(a.nextReviewDate).getTime() - new Date(b.nextReviewDate).getTime());
   }
   async function getTotalDueCount(referenceDate = /* @__PURE__ */ new Date()) {
     const problemsList = await getAllProblemsList();
-    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate)).length;
+    return problemsList.filter((p) => isDue(p.nextReviewDate, referenceDate) && !isReviewedToday(p, referenceDate)).length;
   }
   async function getSettings() {
     const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
@@ -729,6 +949,14 @@ query getQuestionDetail($titleSlug: String!) {
     const current = await getSettings();
     const updated = { ...current, ...newSettings };
     await setToStorage(STORAGE_KEYS.SETTINGS, updated);
+    if (newSettings && newSettings.maxDailyReviews !== void 0 && newSettings.maxDailyReviews !== current.maxDailyReviews) {
+      const session = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+      if (session) {
+        session.quota = newSettings.maxDailyReviews;
+        await setToStorage(STORAGE_KEYS.DAILY_SESSION, session);
+      }
+    }
+    notifyBackgroundUpdate();
     return updated;
   }
   async function getReviewHistory() {
@@ -799,6 +1027,9 @@ query getQuestionDetail($titleSlug: String!) {
       if (problemDetails.frontendId) problem.frontendId = problemDetails.frontendId;
       if (problemDetails.topicTags && problemDetails.topicTags.length) problem.topicTags = problemDetails.topicTags;
     }
+    const isRevision = Boolean(
+      problem && (Array.isArray(problem.reviews) && problem.reviews.length > 0 || Array.isArray(problem.pastSolveDates) && problem.pastSolveDates.length > 0 || problem.repetitions !== void 0 && problem.repetitions > 0)
+    );
     const srsUpdate = calculateNextReview(problem, rating, settings, baseDate);
     const ratingLabels = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };
     const reviewEntry = {
@@ -808,7 +1039,8 @@ query getQuestionDetail($titleSlug: String!) {
       ratingLabel: ratingLabels[rating] || "Good",
       interval: srsUpdate.interval,
       easeFactor: srsUpdate.easeFactor,
-      notes: notes || ""
+      notes: notes || "",
+      isRevision
     };
     if (!Array.isArray(problem.reviews)) problem.reviews = [];
     problem.reviews.push(reviewEntry);
@@ -834,11 +1066,101 @@ query getQuestionDetail($titleSlug: String!) {
     const history = await getReviewHistory();
     history.push({
       slug: cleanSlug,
+      title: problem.title || cleanSlug,
+      frontendId: problem.frontendId || "?",
+      difficulty: problem.difficulty || "Medium",
       date: baseDate.toISOString(),
-      rating
+      rating,
+      ratingLabel: ratingLabels[rating] || "Good",
+      isRevision
     });
     await setToStorage(STORAGE_KEYS.REVIEWS, history);
     return { problem, reviewEntry, srsUpdate };
+  }
+  async function getHeatmapData(weeksCount = 16, referenceDate = /* @__PURE__ */ new Date()) {
+    const ref = startOfDay(referenceDate);
+    const oneDayMs = 24 * 60 * 60 * 1e3;
+    const history = await getReviewHistory();
+    const reviewsByDate = /* @__PURE__ */ new Map();
+    const firstSeenBySlug = /* @__PURE__ */ new Map();
+    const sortedHistory = [...history].sort((a, b) => new Date(a.date || a.timestamp).getTime() - new Date(b.date || b.timestamp).getTime());
+    for (const item of sortedHistory) {
+      const slug = (item.slug || "").toLowerCase();
+      const itemDate = new Date(item.date || item.timestamp);
+      const dStr = `${itemDate.getFullYear()}-${String(itemDate.getMonth() + 1).padStart(2, "0")}-${String(itemDate.getDate()).padStart(2, "0")}`;
+      let isRev = item.isRevision;
+      if (isRev === void 0) {
+        if (!firstSeenBySlug.has(slug)) {
+          firstSeenBySlug.set(slug, dStr);
+          isRev = false;
+        } else {
+          isRev = true;
+        }
+      } else {
+        if (!firstSeenBySlug.has(slug)) {
+          firstSeenBySlug.set(slug, dStr);
+        }
+      }
+      if (!reviewsByDate.has(dStr)) {
+        reviewsByDate.set(dStr, []);
+      }
+      reviewsByDate.get(dStr).push({
+        slug,
+        title: item.title || slug,
+        frontendId: item.frontendId || "?",
+        difficulty: item.difficulty || "Medium",
+        rating: item.rating,
+        ratingLabel: item.ratingLabel || (item.rating === 1 ? "Again" : item.rating === 2 ? "Hard" : item.rating === 3 ? "Good" : "Easy"),
+        isRevision: Boolean(isRev)
+      });
+    }
+    const currentDayOfWeek = ref.getDay();
+    const daysUntilSat = 6 - currentDayOfWeek;
+    const endOfWeek = new Date(ref.getTime() + daysUntilSat * oneDayMs);
+    const totalDays = weeksCount * 7;
+    const startDay = new Date(endOfWeek.getTime() - (totalDays - 1) * oneDayMs);
+    const weeks = [];
+    let currentWeek = [];
+    let totalRevisions = 0;
+    let totalNew = 0;
+    for (let i = 0; i < totalDays; i++) {
+      const dayDate = new Date(startDay.getTime() + i * oneDayMs);
+      const dStr = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, "0")}-${String(dayDate.getDate()).padStart(2, "0")}`;
+      const dayProblems = reviewsByDate.get(dStr) || [];
+      const revCount = dayProblems.filter((p) => p.isRevision).length;
+      const newCount = dayProblems.filter((p) => !p.isRevision).length;
+      totalRevisions += revCount;
+      totalNew += newCount;
+      let level = 0;
+      if (revCount >= 8) level = 4;
+      else if (revCount >= 5) level = 3;
+      else if (revCount >= 3) level = 2;
+      else if (revCount >= 1) level = 1;
+      const dayObj = {
+        date: dStr,
+        dateFormatted: dayDate.toLocaleDateString(void 0, { month: "short", day: "numeric", year: "numeric" }),
+        dayOfWeek: dayDate.getDay(),
+        isToday: dStr === `${ref.getFullYear()}-${String(ref.getMonth() + 1).padStart(2, "0")}-${String(ref.getDate()).padStart(2, "0")}`,
+        isFuture: dayDate.getTime() > ref.getTime(),
+        level,
+        revisionCount: revCount,
+        newCount,
+        totalCount: dayProblems.length,
+        problems: dayProblems
+      };
+      currentWeek.push(dayObj);
+      if (currentWeek.length === 7) {
+        weeks.push(currentWeek);
+        currentWeek = [];
+      }
+    }
+    return {
+      weeks,
+      totalRevisions,
+      totalNew,
+      totalSolves: totalRevisions + totalNew,
+      weeksCount
+    };
   }
   async function syncAuthenticatedAccount(onProgress = null) {
     if (onProgress) {
@@ -912,6 +1234,7 @@ query getQuestionDetail($titleSlug: String!) {
     }
     await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
     await saveSettings({ leetcodeUsername: username });
+    await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
     return {
       username,
       totalSolved: solvedProblems.length,
@@ -922,7 +1245,8 @@ query getQuestionDetail($titleSlug: String!) {
   async function getStats(referenceDate = /* @__PURE__ */ new Date()) {
     const problems = await getAllProblemsList();
     const reviews = await getReviewHistory();
-    const dueProblems = await getDueProblems(referenceDate);
+    const session = await getDailySession(referenceDate);
+    const dueProblems = session.activeProblems;
     const totalDueCount = await getTotalDueCount(referenceDate);
     const difficultyCounts = {
       Easy: 0,
@@ -947,6 +1271,10 @@ query getQuestionDetail($titleSlug: String!) {
     return {
       totalProblems: problems.length,
       dueTodayCount: dueProblems.length,
+      sessionTotal: session.sessionSlugs.length,
+      sessionCompleted: session.completedProblems.length,
+      isRestDay: Boolean(session.isRestDay),
+      restStatus: session.restStatus || await getRestDayStatus(referenceDate),
       totalDueCount,
       streak,
       totalReviews: reviews.length,
@@ -958,12 +1286,14 @@ query getQuestionDetail($titleSlug: String!) {
     const problems = await getProblems();
     const settings = await getSettings();
     const reviews = await getReviewHistory();
+    const dailySession = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
     return JSON.stringify({
       version: "1.0.0",
       exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
       problems,
       settings,
-      reviews
+      reviews,
+      dailySession
     }, null, 2);
   }
   async function importData(jsonString) {
@@ -981,6 +1311,11 @@ query getQuestionDetail($titleSlug: String!) {
       if (data.reviews && Array.isArray(data.reviews)) {
         await setToStorage(STORAGE_KEYS.REVIEWS, data.reviews);
       }
+      if (data.dailySession) {
+        await setToStorage(STORAGE_KEYS.DAILY_SESSION, data.dailySession);
+      } else {
+        await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
+      }
       notifyBackgroundUpdate();
       return true;
     } catch (error) {
@@ -992,6 +1327,7 @@ query getQuestionDetail($titleSlug: String!) {
     await setToStorage(STORAGE_KEYS.PROBLEMS, {});
     await setToStorage(STORAGE_KEYS.REVIEWS, []);
     await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
+    await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
     notifyBackgroundUpdate();
   }
   async function redisperseExistingBacklog(maxDaily = 10) {
@@ -1004,6 +1340,7 @@ query getQuestionDetail($titleSlug: String!) {
       existingMap[p.slug] = p;
     }
     await setToStorage(STORAGE_KEYS.PROBLEMS, existingMap);
+    await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
     notifyBackgroundUpdate();
     return dispersed;
   }
@@ -1044,7 +1381,10 @@ query getQuestionDetail($titleSlug: String!) {
         const targetPanel = document.getElementById(targetId);
         if (targetPanel) targetPanel.classList.add("active");
         if (targetId === "tab-all") renderArchiveList();
-        if (targetId === "tab-stats") renderStatsView();
+        if (targetId === "tab-stats") {
+          renderStatsView();
+          renderHeatmapView();
+        }
         if (targetId === "tab-due") renderDueQuests();
       });
     });
@@ -1061,6 +1401,15 @@ query getQuestionDetail($titleSlug: String!) {
     };
     document.getElementById("btn-quick-disperse")?.addEventListener("click", handleDisperse);
     document.getElementById("cfg-btn-disperse")?.addEventListener("click", handleDisperse);
+    document.getElementById("btn-pull-extra")?.addEventListener("click", async () => {
+      await addExtraQuestsToDailySession(5);
+      await refreshHudAndViews();
+    });
+    document.getElementById("btn-rest-unlock")?.addEventListener("click", async () => {
+      await unlockRestDay();
+      alert("\u2605 REST DAY OVERRIDDEN! Today's practice quests are unlocked. \u2605");
+      await refreshHudAndViews();
+    });
   }
   async function refreshHudAndViews() {
     const stats = await getStats();
@@ -1075,20 +1424,69 @@ query getQuestionDetail($titleSlug: String!) {
       if (stats.dueTodayCount > 0) dueBadge.classList.add("has-due");
       else dueBadge.classList.remove("has-due");
     }
+    const restBox = document.getElementById("due-rest-box");
+    const restDesc = document.getElementById("due-rest-desc");
+    if (stats.isRestDay) {
+      if (restBox) {
+        restBox.style.display = "block";
+        if (restDesc) {
+          restDesc.innerHTML = `You solved <b>${stats.restStatus?.solvedInWindow || 0} / ${stats.restStatus?.targetInWindow || 30} quests</b> in the past ${stats.restStatus?.windowDays || 3} days.<br>Your brain stats are resting. Streak is 100% protected!`;
+        }
+      }
+    } else {
+      if (restBox) restBox.style.display = "none";
+    }
+    const momentumText = document.getElementById("stats-momentum-text");
+    const momentumPct = document.getElementById("stats-momentum-pct");
+    const momentumBar = document.getElementById("stats-momentum-bar");
+    const momentumBadge = document.getElementById("stats-momentum-badge");
+    const momentumDesc = document.getElementById("stats-momentum-desc");
+    if (stats.restStatus) {
+      const rs = stats.restStatus;
+      if (momentumText) momentumText.textContent = `SOLVED ${rs.solvedInWindow} / ${rs.targetInWindow} IN PAST ${rs.windowDays} DAYS`;
+      if (momentumPct) momentumPct.textContent = `${rs.percentage}%`;
+      if (momentumBar) momentumBar.style.width = `${Math.min(100, rs.percentage)}%`;
+      if (momentumBadge) {
+        if (stats.isRestDay) {
+          momentumBadge.textContent = "[REST DAY]";
+          momentumBadge.className = "pixel-badge hard";
+        } else if (rs.earnedRestDay) {
+          momentumBadge.textContent = "[REST EARNED]";
+          momentumBadge.className = "pixel-badge easy";
+        } else {
+          momentumBadge.textContent = "[ACTIVE]";
+          momentumBadge.className = "pixel-badge medium";
+        }
+      }
+      if (momentumDesc) {
+        if (stats.isRestDay) {
+          momentumDesc.textContent = '\u{1F6CC} Rest Day active today! Relax or click "Practice Anyway" to unlock quests.';
+        } else if (rs.earnedRestDay) {
+          momentumDesc.textContent = "\u2605 20+ quests solved in 3 days! Rest day unlocked for today.";
+        } else {
+          const needed = Math.max(0, rs.threshold - rs.solvedInWindow);
+          momentumDesc.textContent = `Solve ${needed} more quest${needed === 1 ? "" : "s"} in the 3-day window to earn a Rest Day!`;
+        }
+      }
+    }
     const quotaHeader = document.getElementById("due-quota-header");
     const quotaText = document.getElementById("due-quota-text");
     const backlogBadge = document.getElementById("due-backlog-badge");
     const disperseRow = document.getElementById("due-disperse-row");
+    const sessionTotal = stats.sessionTotal || stats.dueTodayCount;
+    const sessionCompleted = stats.sessionCompleted || 0;
     const totalDue = stats.totalDueCount !== void 0 ? stats.totalDueCount : stats.dueTodayCount;
     const backlogCount = Math.max(0, totalDue - stats.dueTodayCount);
     if (quotaHeader) {
-      if (totalDue > 0) {
+      if (!stats.isRestDay && (sessionTotal > 0 || stats.dueTodayCount > 0)) {
         quotaHeader.style.display = "block";
-        if (quotaText) quotaText.textContent = `\u2694\uFE0F TODAY'S RAID: ${stats.dueTodayCount} QUESTS`;
+        if (quotaText) {
+          quotaText.textContent = `\u2694\uFE0F TODAY'S RAID: ${sessionCompleted}/${sessionTotal} CLEARED (${stats.dueTodayCount} LEFT)`;
+        }
         if (backlogBadge) {
           if (backlogCount > 0) {
             backlogBadge.style.display = "inline-block";
-            backlogBadge.textContent = `${backlogCount} QUEUED`;
+            backlogBadge.textContent = `${backlogCount} IN RESERVE`;
           } else {
             backlogBadge.style.display = "none";
           }
@@ -1107,18 +1505,39 @@ query getQuestionDetail($titleSlug: String!) {
     const expRatio = document.getElementById("hud-exp-ratio");
     if (expFill) expFill.style.width = `${expPercent}%`;
     if (expRatio) expRatio.textContent = `${completedToday}/${targetDaily}`;
-    await renderDueQuests();
+    await renderDueQuests(stats);
   }
-  async function renderDueQuests() {
+  async function renderDueQuests(stats = null) {
     const container = document.getElementById("due-quest-list");
     const emptyBox = document.getElementById("due-empty-box");
+    const emptyDesc = document.getElementById("due-empty-desc");
+    const pullExtraBtn = document.getElementById("btn-pull-extra");
+    const restBox = document.getElementById("due-rest-box");
     if (!container || !emptyBox) return;
+    const currentStats = stats || await getStats();
+    if (currentStats.isRestDay) {
+      container.innerHTML = "";
+      emptyBox.style.display = "none";
+      if (restBox) restBox.style.display = "block";
+      return;
+    }
     const dueProblems = await getDueProblems();
     if (dueProblems.length === 0) {
       container.innerHTML = "";
       emptyBox.style.display = "block";
+      if (currentStats.sessionTotal > 0 && currentStats.sessionCompleted >= currentStats.sessionTotal) {
+        if (emptyDesc) {
+          emptyDesc.innerHTML = `\u2605 RAID CLEARED! All ${currentStats.sessionTotal} quests completed today.<br>Your brain stats leveled up!`;
+        }
+      } else if (emptyDesc) {
+        emptyDesc.innerHTML = `All daily LeetCode reviews completed.<br>Your brain stats leveled up!`;
+      }
+      if (pullExtraBtn) {
+        pullExtraBtn.style.display = currentStats.totalDueCount > 0 ? "block" : "none";
+      }
       return;
     }
+    if (pullExtraBtn) pullExtraBtn.style.display = "none";
     emptyBox.style.display = "none";
     container.innerHTML = "";
     for (const p of dueProblems) {
@@ -1418,6 +1837,64 @@ query getQuestionDetail($titleSlug: String!) {
     document.getElementById("stat-total-reviews").textContent = stats.totalReviews;
     document.getElementById("stat-mastered").textContent = stats.statusCounts.mastered || 0;
     document.getElementById("stat-streak-box").textContent = `${stats.streak} DAYS`;
+    await renderHeatmapView();
+  }
+  async function renderHeatmapView() {
+    const grid = document.getElementById("heatmap-grid");
+    const totalBadge = document.getElementById("heatmap-total-badge");
+    if (!grid) return;
+    const heatmapData = await getHeatmapData(20);
+    if (totalBadge) totalBadge.textContent = `${heatmapData.totalRevisions} REVISIONS`;
+    grid.innerHTML = "";
+    for (const week of heatmapData.weeks) {
+      for (const day of week) {
+        const cell = document.createElement("div");
+        cell.className = `heatmap-cell lvl-${day.level} ${day.isToday ? "today" : ""}`;
+        cell.setAttribute("data-date", day.date);
+        cell.title = `${day.dateFormatted}: ${day.revisionCount} revisions, ${day.newCount} new (${day.totalCount} total)`;
+        cell.addEventListener("click", () => {
+          grid.querySelectorAll(".heatmap-cell").forEach((c) => c.classList.remove("selected"));
+          cell.classList.add("selected");
+          showHeatmapDayDetails(day);
+        });
+        grid.appendChild(cell);
+      }
+    }
+  }
+  function showHeatmapDayDetails(day) {
+    const detailsBox = document.getElementById("heatmap-day-details");
+    const titleEl = document.getElementById("details-day-title");
+    const countEl = document.getElementById("details-day-count");
+    const revCountEl = document.getElementById("details-rev-count");
+    const newCountEl = document.getElementById("details-new-count");
+    const listEl = document.getElementById("details-problems-list");
+    if (!detailsBox || !titleEl || !listEl) return;
+    detailsBox.style.display = "block";
+    titleEl.textContent = `\u{1F4C5} ${day.dateFormatted}${day.isToday ? " (TODAY)" : ""}`;
+    if (countEl) countEl.textContent = `${day.totalCount} SOLVED`;
+    if (revCountEl) revCountEl.textContent = `\u{1F504} ${day.revisionCount} REVISED`;
+    if (newCountEl) newCountEl.textContent = `\u{1F195} ${day.newCount} NEW`;
+    listEl.innerHTML = "";
+    if (!day.problems || day.problems.length === 0) {
+      listEl.innerHTML = `<p class="pixel-sub-msg" style="margin: 6px 0; font-size: 11px;">\u{1F4A4} No quests solved on this day.</p>`;
+      return;
+    }
+    for (const p of day.problems) {
+      const row = document.createElement("div");
+      row.className = "heatmap-prob-row";
+      const diff = p.difficulty || "Medium";
+      const diffClass = diff.toLowerCase();
+      const isRev = p.isRevision;
+      row.innerHTML = `
+      <span class="px-tag ${isRev ? "revision" : "new"}">${isRev ? "\u{1F504} REVISED" : "\u{1F195} NEW"}</span>
+      <a href="https://leetcode.com/problems/${p.slug}/" target="_blank" class="heatmap-prob-title" title="${escapeHtml(p.title)}">
+        ${p.frontendId !== "?" ? "#" + p.frontendId + " " : ""}${escapeHtml(p.title)} \u2197
+      </a>
+      <span class="pixel-badge ${diffClass}" style="font-size: 6px;">${diff.slice(0, 3).toUpperCase()}</span>
+      <span style="font-size: 11px; color: #f1fa8c; font-family: 'VT323', monospace;">${escapeHtml(p.ratingLabel || "Good")}</span>
+    `;
+      listEl.appendChild(row);
+    }
   }
   function initConfigTab() {
     const algoSelect = (
@@ -1441,6 +1918,14 @@ query getQuestionDetail($titleSlug: String!) {
       /** @type {HTMLInputElement} */
       document.getElementById("cfg-max-daily")
     );
+    const dynamicRestCheck = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-dynamic-rest")
+    );
+    const restThresholdInput = (
+      /** @type {HTMLInputElement} */
+      document.getElementById("cfg-rest-threshold")
+    );
     const autoPromptCheck = (
       /** @type {HTMLInputElement} */
       document.getElementById("cfg-autoprompt")
@@ -1461,6 +1946,8 @@ query getQuestionDetail($titleSlug: String!) {
     if (autoScheduleCheck) autoScheduleCheck.checked = currentSettings?.autoScheduleDefault !== false;
     if (defaultRatingSelect) defaultRatingSelect.value = String(currentSettings?.defaultRecallRating || 3);
     if (maxDailyInput) maxDailyInput.value = String(currentSettings?.maxDailyReviews !== void 0 ? currentSettings.maxDailyReviews : 10);
+    if (dynamicRestCheck) dynamicRestCheck.checked = currentSettings?.dynamicRestDaysEnabled !== false;
+    if (restThresholdInput) restThresholdInput.value = String(currentSettings?.restDayThresholdCount || 20);
     autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
     reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
     updateStagesVisibility();
@@ -1472,6 +1959,8 @@ query getQuestionDetail($titleSlug: String!) {
         autoScheduleDefault: autoScheduleCheck ? autoScheduleCheck.checked : true,
         defaultRecallRating: defaultRatingSelect ? parseInt(defaultRatingSelect.value, 10) : 3,
         maxDailyReviews: maxDailyInput ? parseInt(maxDailyInput.value || "10", 10) : 10,
+        dynamicRestDaysEnabled: dynamicRestCheck ? dynamicRestCheck.checked : true,
+        restDayThresholdCount: restThresholdInput ? parseInt(restThresholdInput.value || "20", 10) : 20,
         autoPromptOnSolve: autoPromptCheck.checked,
         dailyReminderEnabled: reminderCheck.checked
       };

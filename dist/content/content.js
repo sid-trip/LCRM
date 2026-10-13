@@ -280,6 +280,12 @@ query getQuestionDetail($titleSlug: String!) {
     leetcodeUsername: "",
     maxDailyReviews: 10,
     // Max number of due reviews presented per day to avoid backlog shock
+    dynamicRestDaysEnabled: true,
+    // Earn dynamic rest days based on consistency
+    restDayThresholdCount: 20,
+    // Solved at least 20 quests in 3-day window (out of 30)
+    restDayWindowDays: 3,
+    // 3-day evaluation window
     theme: "dark",
     targetDailyReviews: 5
   };
@@ -407,12 +413,14 @@ query getQuestionDetail($titleSlug: String!) {
   var STORAGE_KEYS = {
     PROBLEMS: "leetrepeat_problems",
     SETTINGS: "leetrepeat_settings",
-    REVIEWS: "leetrepeat_reviews_history"
+    REVIEWS: "leetrepeat_reviews_history",
+    DAILY_SESSION: "leetrepeat_daily_session"
   };
   var memoryStore = {
     [STORAGE_KEYS.PROBLEMS]: {},
     [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
-    [STORAGE_KEYS.REVIEWS]: []
+    [STORAGE_KEYS.REVIEWS]: [],
+    [STORAGE_KEYS.DAILY_SESSION]: null
   };
   function isChromeStorageAvailable() {
     return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
@@ -472,6 +480,14 @@ query getQuestionDetail($titleSlug: String!) {
     const current = await getSettings();
     const updated = { ...current, ...newSettings };
     await setToStorage(STORAGE_KEYS.SETTINGS, updated);
+    if (newSettings && newSettings.maxDailyReviews !== void 0 && newSettings.maxDailyReviews !== current.maxDailyReviews) {
+      const session = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+      if (session) {
+        session.quota = newSettings.maxDailyReviews;
+        await setToStorage(STORAGE_KEYS.DAILY_SESSION, session);
+      }
+    }
+    notifyBackgroundUpdate();
     return updated;
   }
   async function getReviewHistory() {
@@ -542,6 +558,9 @@ query getQuestionDetail($titleSlug: String!) {
       if (problemDetails.frontendId) problem.frontendId = problemDetails.frontendId;
       if (problemDetails.topicTags && problemDetails.topicTags.length) problem.topicTags = problemDetails.topicTags;
     }
+    const isRevision = Boolean(
+      problem && (Array.isArray(problem.reviews) && problem.reviews.length > 0 || Array.isArray(problem.pastSolveDates) && problem.pastSolveDates.length > 0 || problem.repetitions !== void 0 && problem.repetitions > 0)
+    );
     const srsUpdate = calculateNextReview(problem, rating, settings, baseDate);
     const ratingLabels = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };
     const reviewEntry = {
@@ -551,7 +570,8 @@ query getQuestionDetail($titleSlug: String!) {
       ratingLabel: ratingLabels[rating] || "Good",
       interval: srsUpdate.interval,
       easeFactor: srsUpdate.easeFactor,
-      notes: notes || ""
+      notes: notes || "",
+      isRevision
     };
     if (!Array.isArray(problem.reviews)) problem.reviews = [];
     problem.reviews.push(reviewEntry);
@@ -577,8 +597,13 @@ query getQuestionDetail($titleSlug: String!) {
     const history = await getReviewHistory();
     history.push({
       slug: cleanSlug,
+      title: problem.title || cleanSlug,
+      frontendId: problem.frontendId || "?",
+      difficulty: problem.difficulty || "Medium",
       date: baseDate.toISOString(),
-      rating
+      rating,
+      ratingLabel: ratingLabels[rating] || "Good",
+      isRevision
     });
     await setToStorage(STORAGE_KEYS.REVIEWS, history);
     return { problem, reviewEntry, srsUpdate };

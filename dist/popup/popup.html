@@ -75,10 +75,26 @@
           <!-- Dynamic cards -->
         </div>
 
+        <!-- Rest Day Screen -->
+        <div id="due-rest-box" class="pixel-empty-state pixel-rest-state" style="display: none;">
+          <div class="pixel-icon-large">🏕️</div>
+          <div class="pixel-bold-msg" style="color: #8be9fd;">★ REST DAY UNLOCKED! ★</div>
+          <p class="pixel-sub-msg" id="due-rest-desc">
+            You solved <b>20/30 quests</b> in the past 3 days.<br>
+            Your brain stats are resting. Streak is protected!
+          </p>
+          <button type="button" class="pixel-btn-action" id="btn-rest-unlock" style="margin: 8px auto; font-size: 8px; background: #ff79c6; color: #000; font-weight: bold; max-width: 260px;">
+            ⚡ PRACTICE ANYWAY (OPTIONAL)
+          </button>
+        </div>
+
         <div id="due-empty-box" class="pixel-empty-state" style="display: none;">
           <div class="pixel-icon-large">🏆</div>
           <div class="pixel-bold-msg">★ DUNGEON CLEARED! ★</div>
-          <p class="pixel-sub-msg">All daily LeetCode reviews completed.<br>Your brain stats leveled up!</p>
+          <p class="pixel-sub-msg" id="due-empty-desc">All daily LeetCode reviews completed.<br>Your brain stats leveled up!</p>
+          <button type="button" class="pixel-btn-action" id="btn-pull-extra" style="display: none; margin: 8px auto; font-size: 8px; background: #8be9fd; color: #000; font-weight: bold; max-width: 260px;">
+            ⚡ PULL 5 EXTRA QUESTS TODAY ⚡
+          </button>
           <button class="pixel-btn-accent" id="btn-browse-all">VIEW QUEST LOG</button>
         </div>
       </section>
@@ -188,6 +204,74 @@
 
       <!-- TAB 4: STATS -->
       <section id="tab-stats" class="pixel-tab-panel">
+        <!-- 3-Day Momentum & Rest Day Banner -->
+        <div class="pixel-card" id="stats-momentum-card" style="margin-bottom: 12px; background: #0d0b14; border: 2px solid #bd93f9;">
+          <div class="pixel-card-header" style="display: flex; justify-content: space-between; align-items: center;">
+            <span>🔥 3-DAY MOMENTUM</span>
+            <span id="stats-momentum-badge" class="pixel-badge easy">[ACTIVE]</span>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 6px;">
+            <span id="stats-momentum-text" style="font-family: 'VT323', monospace; font-size: 16px; color: #e0dcf0;">SOLVED 0 / 30 IN PAST 3 DAYS</span>
+            <span id="stats-momentum-pct" style="font-family: 'Press Start 2P', monospace; font-size: 9px; color: #50fa7b;">0%</span>
+          </div>
+          <div class="pixel-bar-track" style="margin-top: 6px; height: 10px;">
+            <div id="stats-momentum-bar" class="pixel-bar-fill easy" style="width: 0%; height: 100%;"></div>
+          </div>
+          <div id="stats-momentum-desc" style="font-size: 11px; color: #a9b1d6; margin-top: 6px; font-family: 'VT323', monospace;">
+            Reach 20 solves in 3 days to unlock an automatic Rest Day!
+          </div>
+        </div>
+
+        <!-- Interactive GitHub Revision Heatmap -->
+        <div class="pixel-card" style="margin-bottom: 12px;">
+          <div class="pixel-card-header" style="display: flex; justify-content: space-between; align-items: center;">
+            <span>REVISION HEATMAP</span>
+            <span id="heatmap-total-badge" class="pixel-tag-pill" style="color: #50fa7b; border-color: #50fa7b;">0 REVISIONS</span>
+          </div>
+          <p class="pixel-sub-msg" style="margin-bottom: 8px; font-size: 11px;">
+            Color intensity reflects <b>spaced revisions only</b>. Click any day square to inspect solved quests!
+          </p>
+
+          <!-- Heatmap Container -->
+          <div class="heatmap-wrapper">
+            <div class="heatmap-days-legend">
+              <span>SUN</span>
+              <span>TUE</span>
+              <span>THU</span>
+              <span>SAT</span>
+            </div>
+            <div id="heatmap-grid" class="heatmap-grid">
+              <!-- Dynamically populated 7 rows x N weeks -->
+            </div>
+          </div>
+
+          <!-- Heatmap Level Legend -->
+          <div class="heatmap-legend-row">
+            <span class="legend-label">LESS</span>
+            <span class="heatmap-legend-cell lvl-0" title="0 revisions"></span>
+            <span class="heatmap-legend-cell lvl-1" title="1-2 revisions"></span>
+            <span class="heatmap-legend-cell lvl-2" title="3-4 revisions"></span>
+            <span class="heatmap-legend-cell lvl-3" title="5-7 revisions"></span>
+            <span class="heatmap-legend-cell lvl-4" title="8+ revisions"></span>
+            <span class="legend-label">MORE (REVISIONS)</span>
+          </div>
+
+          <!-- Interactive Day Details Drawer -->
+          <div id="heatmap-day-details" class="heatmap-details-box" style="display: none;">
+            <div class="heatmap-details-header">
+              <span id="details-day-title">📅 DATE</span>
+              <span id="details-day-count" class="pixel-tag-pill">0 SOLVED</span>
+            </div>
+            <div id="details-breakdown-row" style="font-size: 12px; margin: 4px 0 6px 0; font-family: 'VT323', monospace;">
+              <span id="details-rev-count" style="color: #50fa7b; font-weight: bold;">0 REVISED</span> • 
+              <span id="details-new-count" style="color: #bd93f9; font-weight: bold;">0 NEW</span>
+            </div>
+            <div id="details-problems-list" class="heatmap-problems-list">
+              <!-- Problem rows -->
+            </div>
+          </div>
+        </div>
+
         <div class="pixel-card">
           <div class="pixel-card-header">7-DAY RAID FORECAST</div>
           <div id="stats-forecast-bars" class="pixel-forecast-grid">
@@ -279,6 +363,18 @@
           <button type="button" id="cfg-btn-disperse" class="pixel-btn-action" style="margin-top: 10px; width: 100%; background: #bd93f9; color: #000; font-size: 8px;">
             ⚡ RE-DISPERSE BACKLOG (10 / DAY)
           </button>
+        </div>
+
+        <div class="pixel-card" style="margin-top: 10px;">
+          <div class="pixel-card-header">DYNAMIC REST DAYS</div>
+          <label class="pixel-checkbox-row">
+            <input type="checkbox" id="cfg-dynamic-rest" class="pixel-checkbox" checked>
+            <span>ENABLE DYNAMIC REST DAYS (3-DAY ROLLING)</span>
+          </label>
+          <div class="config-field" style="margin-top: 8px;">
+            <label class="pixel-label">SOLVED THRESHOLD TO EARN REST (OUT OF 30)</label>
+            <input type="number" id="cfg-rest-threshold" class="pixel-input" min="5" max="30" value="20">
+          </div>
         </div>
 
         <div class="pixel-card" style="margin-top: 10px;">

@@ -26,6 +26,9 @@ export const DEFAULT_SETTINGS = {
   defaultRecallRating: RECALL_RATINGS.GOOD, // Default recall difficulty (3 = Good)
   leetcodeUsername: '',
   maxDailyReviews: 10, // Max number of due reviews presented per day to avoid backlog shock
+  dynamicRestDaysEnabled: true, // Earn dynamic rest days based on consistency
+  restDayThresholdCount: 20, // Solved at least 20 quests in 3-day window (out of 30)
+  restDayWindowDays: 3, // 3-day evaluation window
   theme: 'dark',
   targetDailyReviews: 5
 };

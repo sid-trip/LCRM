@@ -14,7 +14,11 @@ import {
   clearAllData,
   syncAuthenticatedAccount,
   syncUserHistory,
-  redisperseExistingBacklog
+  redisperseExistingBacklog,
+  addExtraQuestsToDailySession,
+  getRestDayStatus,
+  unlockRestDay,
+  getHeatmapData
 } from '../core/storage.js';
 import { fetchProblemDetails, parseSlugFromUrl, checkLeetCodeSession } from '../core/leetcode.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
@@ -49,7 +53,10 @@ function initPixelTabs() {
       if (targetPanel) targetPanel.classList.add('active');
 
       if (targetId === 'tab-all') renderArchiveList();
-      if (targetId === 'tab-stats') renderStatsView();
+      if (targetId === 'tab-stats') {
+        renderStatsView();
+        renderHeatmapView();
+      }
       if (targetId === 'tab-due') renderDueQuests();
     });
   });
@@ -69,6 +76,17 @@ function initPixelTabs() {
 
   document.getElementById('btn-quick-disperse')?.addEventListener('click', handleDisperse);
   document.getElementById('cfg-btn-disperse')?.addEventListener('click', handleDisperse);
+
+  document.getElementById('btn-pull-extra')?.addEventListener('click', async () => {
+    await addExtraQuestsToDailySession(5);
+    await refreshHudAndViews();
+  });
+
+  document.getElementById('btn-rest-unlock')?.addEventListener('click', async () => {
+    await unlockRestDay();
+    alert('★ REST DAY OVERRIDDEN! Today\'s practice quests are unlocked. ★');
+    await refreshHudAndViews();
+  });
 }
 
 // 2. Refresh Arcade HUD and current view
@@ -88,23 +106,78 @@ async function refreshHudAndViews() {
     else dueBadge.classList.remove('has-due');
   }
 
+  // Rest Day & Momentum Card Updates
+  const restBox = document.getElementById('due-rest-box');
+  const restDesc = document.getElementById('due-rest-desc');
+
+  if (stats.isRestDay) {
+    if (restBox) {
+      restBox.style.display = 'block';
+      if (restDesc) {
+        restDesc.innerHTML = `You solved <b>${stats.restStatus?.solvedInWindow || 0} / ${stats.restStatus?.targetInWindow || 30} quests</b> in the past ${stats.restStatus?.windowDays || 3} days.<br>Your brain stats are resting. Streak is 100% protected!`;
+      }
+    }
+  } else {
+    if (restBox) restBox.style.display = 'none';
+  }
+
+  // Update 3-Day Momentum Card (Tab 4)
+  const momentumText = document.getElementById('stats-momentum-text');
+  const momentumPct = document.getElementById('stats-momentum-pct');
+  const momentumBar = document.getElementById('stats-momentum-bar');
+  const momentumBadge = document.getElementById('stats-momentum-badge');
+  const momentumDesc = document.getElementById('stats-momentum-desc');
+
+  if (stats.restStatus) {
+    const rs = stats.restStatus;
+    if (momentumText) momentumText.textContent = `SOLVED ${rs.solvedInWindow} / ${rs.targetInWindow} IN PAST ${rs.windowDays} DAYS`;
+    if (momentumPct) momentumPct.textContent = `${rs.percentage}%`;
+    if (momentumBar) momentumBar.style.width = `${Math.min(100, rs.percentage)}%`;
+    if (momentumBadge) {
+      if (stats.isRestDay) {
+        momentumBadge.textContent = '[REST DAY]';
+        momentumBadge.className = 'pixel-badge hard';
+      } else if (rs.earnedRestDay) {
+        momentumBadge.textContent = '[REST EARNED]';
+        momentumBadge.className = 'pixel-badge easy';
+      } else {
+        momentumBadge.textContent = '[ACTIVE]';
+        momentumBadge.className = 'pixel-badge medium';
+      }
+    }
+    if (momentumDesc) {
+      if (stats.isRestDay) {
+        momentumDesc.textContent = '🛌 Rest Day active today! Relax or click "Practice Anyway" to unlock quests.';
+      } else if (rs.earnedRestDay) {
+        momentumDesc.textContent = '★ 20+ quests solved in 3 days! Rest day unlocked for today.';
+      } else {
+        const needed = Math.max(0, rs.threshold - rs.solvedInWindow);
+        momentumDesc.textContent = `Solve ${needed} more quest${needed === 1 ? '' : 's'} in the 3-day window to earn a Rest Day!`;
+      }
+    }
+  }
+
   // Quota and Backlog banner update
   const quotaHeader = document.getElementById('due-quota-header');
   const quotaText = document.getElementById('due-quota-text');
   const backlogBadge = document.getElementById('due-backlog-badge');
   const disperseRow = document.getElementById('due-disperse-row');
 
+  const sessionTotal = stats.sessionTotal || stats.dueTodayCount;
+  const sessionCompleted = stats.sessionCompleted || 0;
   const totalDue = stats.totalDueCount !== undefined ? stats.totalDueCount : stats.dueTodayCount;
   const backlogCount = Math.max(0, totalDue - stats.dueTodayCount);
 
   if (quotaHeader) {
-    if (totalDue > 0) {
+    if (!stats.isRestDay && (sessionTotal > 0 || stats.dueTodayCount > 0)) {
       quotaHeader.style.display = 'block';
-      if (quotaText) quotaText.textContent = `⚔️ TODAY'S RAID: ${stats.dueTodayCount} QUESTS`;
+      if (quotaText) {
+        quotaText.textContent = `⚔️ TODAY'S RAID: ${sessionCompleted}/${sessionTotal} CLEARED (${stats.dueTodayCount} LEFT)`;
+      }
       if (backlogBadge) {
         if (backlogCount > 0) {
           backlogBadge.style.display = 'inline-block';
-          backlogBadge.textContent = `${backlogCount} QUEUED`;
+          backlogBadge.textContent = `${backlogCount} IN RESERVE`;
         } else {
           backlogBadge.style.display = 'none';
         }
@@ -127,23 +200,46 @@ async function refreshHudAndViews() {
   if (expFill) expFill.style.width = `${expPercent}%`;
   if (expRatio) expRatio.textContent = `${completedToday}/${targetDaily}`;
 
-  await renderDueQuests();
+  await renderDueQuests(stats);
 }
 
 // 3. Render Due Quests (Tab 1)
-async function renderDueQuests() {
+async function renderDueQuests(stats = null) {
   const container = document.getElementById('due-quest-list');
   const emptyBox = document.getElementById('due-empty-box');
+  const emptyDesc = document.getElementById('due-empty-desc');
+  const pullExtraBtn = document.getElementById('btn-pull-extra');
+  const restBox = document.getElementById('due-rest-box');
   if (!container || !emptyBox) return;
+
+  const currentStats = stats || (await getStats());
+
+  if (currentStats.isRestDay) {
+    container.innerHTML = '';
+    emptyBox.style.display = 'none';
+    if (restBox) restBox.style.display = 'block';
+    return;
+  }
 
   const dueProblems = await getDueProblems();
 
   if (dueProblems.length === 0) {
     container.innerHTML = '';
     emptyBox.style.display = 'block';
+    if (currentStats.sessionTotal > 0 && currentStats.sessionCompleted >= currentStats.sessionTotal) {
+      if (emptyDesc) {
+        emptyDesc.innerHTML = `★ RAID CLEARED! All ${currentStats.sessionTotal} quests completed today.<br>Your brain stats leveled up!`;
+      }
+    } else if (emptyDesc) {
+      emptyDesc.innerHTML = `All daily LeetCode reviews completed.<br>Your brain stats leveled up!`;
+    }
+    if (pullExtraBtn) {
+      pullExtraBtn.style.display = currentStats.totalDueCount > 0 ? 'block' : 'none';
+    }
     return;
   }
 
+  if (pullExtraBtn) pullExtraBtn.style.display = 'none';
   emptyBox.style.display = 'none';
   container.innerHTML = '';
 
@@ -487,6 +583,78 @@ async function renderStatsView() {
   document.getElementById('stat-total-reviews').textContent = stats.totalReviews;
   document.getElementById('stat-mastered').textContent = stats.statusCounts.mastered || 0;
   document.getElementById('stat-streak-box').textContent = `${stats.streak} DAYS`;
+
+  // Render the interactive Revision Heatmap
+  await renderHeatmapView();
+}
+
+// 6b. Interactive Revision Activity Heatmap
+async function renderHeatmapView() {
+  const grid = document.getElementById('heatmap-grid');
+  const totalBadge = document.getElementById('heatmap-total-badge');
+  if (!grid) return;
+
+  const heatmapData = await getHeatmapData(20);
+  if (totalBadge) totalBadge.textContent = `${heatmapData.totalRevisions} REVISIONS`;
+
+  grid.innerHTML = '';
+
+  for (const week of heatmapData.weeks) {
+    for (const day of week) {
+      const cell = document.createElement('div');
+      cell.className = `heatmap-cell lvl-${day.level} ${day.isToday ? 'today' : ''}`;
+      cell.setAttribute('data-date', day.date);
+      cell.title = `${day.dateFormatted}: ${day.revisionCount} revisions, ${day.newCount} new (${day.totalCount} total)`;
+
+      cell.addEventListener('click', () => {
+        grid.querySelectorAll('.heatmap-cell').forEach(c => c.classList.remove('selected'));
+        cell.classList.add('selected');
+        showHeatmapDayDetails(day);
+      });
+
+      grid.appendChild(cell);
+    }
+  }
+}
+
+function showHeatmapDayDetails(day) {
+  const detailsBox = document.getElementById('heatmap-day-details');
+  const titleEl = document.getElementById('details-day-title');
+  const countEl = document.getElementById('details-day-count');
+  const revCountEl = document.getElementById('details-rev-count');
+  const newCountEl = document.getElementById('details-new-count');
+  const listEl = document.getElementById('details-problems-list');
+  if (!detailsBox || !titleEl || !listEl) return;
+
+  detailsBox.style.display = 'block';
+  titleEl.textContent = `📅 ${day.dateFormatted}${day.isToday ? ' (TODAY)' : ''}`;
+  if (countEl) countEl.textContent = `${day.totalCount} SOLVED`;
+  if (revCountEl) revCountEl.textContent = `🔄 ${day.revisionCount} REVISED`;
+  if (newCountEl) newCountEl.textContent = `🆕 ${day.newCount} NEW`;
+
+  listEl.innerHTML = '';
+  if (!day.problems || day.problems.length === 0) {
+    listEl.innerHTML = `<p class="pixel-sub-msg" style="margin: 6px 0; font-size: 11px;">💤 No quests solved on this day.</p>`;
+    return;
+  }
+
+  for (const p of day.problems) {
+    const row = document.createElement('div');
+    row.className = 'heatmap-prob-row';
+    const diff = p.difficulty || 'Medium';
+    const diffClass = diff.toLowerCase();
+    const isRev = p.isRevision;
+
+    row.innerHTML = `
+      <span class="px-tag ${isRev ? 'revision' : 'new'}">${isRev ? '🔄 REVISED' : '🆕 NEW'}</span>
+      <a href="https://leetcode.com/problems/${p.slug}/" target="_blank" class="heatmap-prob-title" title="${escapeHtml(p.title)}">
+        ${p.frontendId !== '?' ? '#' + p.frontendId + ' ' : ''}${escapeHtml(p.title)} ↗
+      </a>
+      <span class="pixel-badge ${diffClass}" style="font-size: 6px;">${diff.slice(0, 3).toUpperCase()}</span>
+      <span style="font-size: 11px; color: #f1fa8c; font-family: 'VT323', monospace;">${escapeHtml(p.ratingLabel || 'Good')}</span>
+    `;
+    listEl.appendChild(row);
+  }
 }
 
 // 7. Config (Settings) Tab (Tab 5)
@@ -497,6 +665,8 @@ function initConfigTab() {
   const autoScheduleCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-auto-schedule'));
   const defaultRatingSelect = /** @type {HTMLSelectElement} */ (document.getElementById('cfg-default-rating'));
   const maxDailyInput = /** @type {HTMLInputElement} */ (document.getElementById('cfg-max-daily'));
+  const dynamicRestCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-dynamic-rest'));
+  const restThresholdInput = /** @type {HTMLInputElement} */ (document.getElementById('cfg-rest-threshold'));
   const autoPromptCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-autoprompt'));
   const reminderCheck = /** @type {HTMLInputElement} */ (document.getElementById('cfg-reminders'));
   const saveBtn = document.getElementById('cfg-btn-save');
@@ -515,6 +685,8 @@ function initConfigTab() {
   if (autoScheduleCheck) autoScheduleCheck.checked = currentSettings?.autoScheduleDefault !== false;
   if (defaultRatingSelect) defaultRatingSelect.value = String(currentSettings?.defaultRecallRating || 3);
   if (maxDailyInput) maxDailyInput.value = String(currentSettings?.maxDailyReviews !== undefined ? currentSettings.maxDailyReviews : 10);
+  if (dynamicRestCheck) dynamicRestCheck.checked = currentSettings?.dynamicRestDaysEnabled !== false;
+  if (restThresholdInput) restThresholdInput.value = String(currentSettings?.restDayThresholdCount || 20);
   autoPromptCheck.checked = currentSettings?.autoPromptOnSolve !== false;
   reminderCheck.checked = currentSettings?.dailyReminderEnabled !== false;
   updateStagesVisibility();
@@ -527,6 +699,8 @@ function initConfigTab() {
       autoScheduleDefault: autoScheduleCheck ? autoScheduleCheck.checked : true,
       defaultRecallRating: defaultRatingSelect ? parseInt(defaultRatingSelect.value, 10) : 3,
       maxDailyReviews: maxDailyInput ? parseInt(maxDailyInput.value || '10', 10) : 10,
+      dynamicRestDaysEnabled: dynamicRestCheck ? dynamicRestCheck.checked : true,
+      restDayThresholdCount: restThresholdInput ? parseInt(restThresholdInput.value || '20', 10) : 20,
       autoPromptOnSolve: autoPromptCheck.checked,
       dailyReminderEnabled: reminderCheck.checked
     };

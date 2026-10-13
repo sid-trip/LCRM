@@ -72,9 +72,16 @@ These are absolute rules derived directly from user feedback. **Never violate th
   - `16` / `20` → Compile Error (CE)
 - "Run Code" (`interpret_solution`) testcase runs and browsing past submissions (`submissionDetails` GraphQL) MUST NEVER trigger an accepted solve.
 
-### Rule 6: Daily Quota & Backlog Smoothing
-- The default daily quota is `maxDailyReviews = 10`.
-- When account sync runs or a user returns after a break, `disperseBacklog` staggers overdue problems evenly across upcoming days to prevent backlog shock (no more "118 reviews today").
+### Rule 6: Daily Quota, Daily Session Lock & Rollover Smoothing
+- The daily workload is strictly capped at `maxDailyReviews` (default 10).
+- **Fixed Daily Session (`getDailySession`)**:
+  - Unsolved problems from yesterday's session roll over as top priority into today's session.
+  - Remaining available slots (`maxDailyReviews - rolloverCount`) are filled with newer due problems.
+  - The total daily workload is **strictly capped at 10**; it is NEVER `(yesterday unsolved) + 10`.
+  - Once locked for the day, solving a problem counts down (10 → 9 → ... → 0). No replacement questions sneak in from the backlog on the same day.
+  - When all 10 are solved, the daily raid is completed.
+  - Badges, desktop notifications, and HUD strictly reflect this daily session count.
+  - When account sync runs or a user returns after a break, `disperseBacklog` staggers overdue problems evenly across upcoming days to prevent backlog shock.
 
 ---
 
