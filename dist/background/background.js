@@ -76,13 +76,15 @@
     PROBLEMS: "leetrepeat_problems",
     SETTINGS: "leetrepeat_settings",
     REVIEWS: "leetrepeat_reviews_history",
-    DAILY_SESSION: "leetrepeat_daily_session"
+    DAILY_SESSION: "leetrepeat_daily_session",
+    NOTEPAD: "leetrepeat_notepad"
   };
   var memoryStore = {
     [STORAGE_KEYS.PROBLEMS]: {},
     [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
     [STORAGE_KEYS.REVIEWS]: [],
-    [STORAGE_KEYS.DAILY_SESSION]: null
+    [STORAGE_KEYS.DAILY_SESSION]: null,
+    [STORAGE_KEYS.NOTEPAD]: { content: "", updatedAt: null }
   };
   function isChromeStorageAvailable() {
     return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;

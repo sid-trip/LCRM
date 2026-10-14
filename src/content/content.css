@@ -316,3 +316,932 @@
   font-size: 9px;
   z-index: 10000001;
 }
+
+/* ==========================================================================
+   Draggable Retro Notepad Button (Top-Right)
+   ========================================================================== */
+#leetrepeat-notepad-button {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #14121e;
+  color: #bd93f9;
+  border: 3px solid #000000;
+  box-shadow: 3px 3px 0 #000000;
+  padding: 8px 12px;
+  cursor: grab;
+  user-select: none;
+  z-index: 10000002;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  touch-action: none;
+  transition: transform 0.05s ease, background 0.15s ease;
+}
+
+#leetrepeat-notepad-button:hover {
+  background: #1f1b2e;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 #000000;
+  color: #d1b3ff;
+}
+
+#leetrepeat-notepad-button:active,
+#leetrepeat-notepad-button.is-dragging {
+  cursor: grabbing;
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #000000;
+  background: #282a36;
+}
+
+#leetrepeat-notepad-button .widget-icon {
+  font-size: 14px;
+}
+
+#leetrepeat-notepad-button .widget-badge {
+  font-size: 8px;
+  padding: 2px 4px;
+  background: #282a36;
+  border: 1px solid #44475a;
+  color: #50fa7b;
+}
+
+/* ==========================================================================
+   Retro Notepad Modal Window (Draggable & Resizable)
+   ========================================================================== */
+#leetrepeat-notepad-modal {
+  position: fixed;
+  top: 68px;
+  right: 24px;
+  width: 480px;
+  height: 420px;
+  min-width: 320px;
+  min-height: 240px;
+  max-width: 92vw;
+  max-height: 85vh;
+  background: #14121e;
+  border: 3px solid #000000;
+  box-shadow: 6px 6px 0 #000000;
+  display: flex;
+  flex-direction: column;
+  z-index: 10000003;
+  resize: both;
+  overflow: hidden;
+  font-family: 'VT323', 'Courier New', monospace;
+  color: #e0dcf0;
+  animation: lr-modal-appear 0.15s ease-out;
+}
+
+@keyframes lr-modal-appear {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.lr-notepad-header {
+  padding: 8px 12px;
+  background: #0d0b14;
+  border-bottom: 2px solid #473e63;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: move;
+  user-select: none;
+}
+
+.lr-notepad-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lr-notepad-title {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  color: #bd93f9;
+  letter-spacing: 0.5px;
+}
+
+.lr-notepad-status {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 7px;
+  color: #50fa7b;
+  padding: 2px 6px;
+  border: 1px solid #473e63;
+  background: #1f1b2e;
+  transition: color 0.2s ease;
+}
+
+.lr-notepad-status.saving {
+  color: #f1fa8c;
+}
+
+.lr-notepad-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lr-notepad-icon-btn {
+  background: #1f1b2e;
+  border: 2px solid #000000;
+  color: #e0dcf0;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 9px;
+  padding: 4px 6px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.lr-notepad-icon-btn:hover {
+  background: #282a36;
+  border-color: #bd93f9;
+}
+
+.lr-notepad-close-btn {
+  color: #ff5555;
+}
+
+.lr-notepad-close-btn:hover {
+  background: #ff5555;
+  color: #000000;
+}
+
+/* Tabs: Global vs Problem */
+.lr-notepad-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px;
+  background: #1a162b;
+  border-bottom: 2px solid #473e63;
+}
+
+.lr-notepad-tab-btn {
+  background: #0d0b14;
+  border: 1px solid #473e63;
+  color: #8b82a8;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.1s ease;
+}
+
+.lr-notepad-tab-btn:hover {
+  color: #ffffff;
+  border-color: #8be9fd;
+}
+
+.lr-notepad-tab-btn.active {
+  background: #282a36;
+  border-color: #bd93f9;
+  color: #ffffff;
+}
+
+/* Textarea Body */
+.lr-notepad-body {
+  flex: 1;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  background: #0f0c1b;
+  overflow: hidden;
+}
+
+.lr-notepad-textarea {
+  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
+  background: #08060f;
+  color: #ffffff;
+  border: 2px solid #473e63;
+  box-shadow: inset 1px 1px 0 #000000;
+  padding: 10px 12px;
+  font-family: 'VT323', 'Courier New', Courier, monospace !important;
+  font-size: 18px !important;
+  line-height: 1.5 !important; /* STRICT 1.5 linespacing requested */
+  letter-spacing: 0.5px;
+  outline: none;
+  resize: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
+}
+
+.lr-notepad-textarea:focus {
+  border-color: #bd93f9;
+}
+
+.lr-notepad-textarea::placeholder {
+  color: #5a5472;
+  font-style: italic;
+}
+
+/* Footer Controls */
+.lr-notepad-footer {
+  padding: 8px 12px;
+  background: #0d0b14;
+  border-top: 2px solid #473e63;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: 'VT323', monospace;
+  font-size: 14px;
+  color: #8b82a8;
+}
+
+.lr-notepad-counts {
+  color: #8be9fd;
+}
+
+.lr-notepad-footer-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   Secret Anime Easter Egg Notification Banner
+   ========================================================================== */
+.leetrepeat-anime-egg {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 520px;
+  width: 90%;
+  background: #14121e;
+  border: 3px solid #ff79c6;
+  box-shadow: 5px 5px 0 #000000, 0 0 14px rgba(255, 121, 198, 0.4);
+  padding: 10px 14px;
+  z-index: 10000010;
+  font-family: 'VT323', 'Courier New', monospace;
+  color: #ffffff;
+  animation: lr-egg-bounce 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+@keyframes lr-egg-bounce {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -20px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.lr-egg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.lr-egg-badge {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 2px 6px;
+  border: 1px solid;
+  letter-spacing: 0.5px;
+}
+
+.lr-egg-close {
+  background: transparent;
+  border: 1px solid #ff5555;
+  color: #ff5555;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 8px;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+
+.lr-egg-close:hover {
+  background: #ff5555;
+  color: #000000;
+}
+
+.lr-egg-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.lr-egg-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.lr-egg-quote {
+  font-size: 17px;
+  line-height: 1.35;
+  color: #e0dcf0;
+  flex: 1;
+}
+
+/* ==========================================================================
+   Intensive Anime Graphic Attacks & Screen FX Engine
+   ========================================================================== */
+
+#lr-screen-attack-root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none !important;
+  z-index: 10000030;
+  overflow: hidden;
+  user-select: none;
+}
+
+.lr-fx-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none !important;
+}
+
+/* Attack Announcement Banner */
+.lr-attack-banner {
+  position: absolute;
+  top: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: #0d0b14;
+  border: 3px solid #f1fa8c;
+  box-shadow: 4px 4px 0 #000000, 0 0 20px rgba(241, 250, 140, 0.5);
+  padding: 8px 18px;
+  z-index: 10000035;
+  animation: lr-banner-pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.lr-attack-banner.bottom-banner {
+  top: auto;
+  bottom: 40px;
+}
+
+.lr-attack-title {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 11px;
+  color: #f1fa8c;
+  letter-spacing: 0.5px;
+  text-shadow: 2px 2px 0 #000;
+}
+
+.lr-attack-sub {
+  font-family: 'VT323', monospace;
+  font-size: 15px;
+  color: #8be9fd;
+  letter-spacing: 1px;
+}
+
+@keyframes lr-banner-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -20px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Fullscreen Flashes */
+.lr-screen-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  animation: lr-flash-fade 0.6s ease-out;
+}
+.lr-screen-flash.blue-flash { background: radial-gradient(circle, rgba(0, 255, 255, 0.45) 0%, transparent 70%); }
+.lr-screen-flash.lightning-flash { background: rgba(139, 233, 253, 0.35); animation: lr-lightning-strobe 0.8s steps(4); }
+.lr-screen-flash.dark-flash { background: rgba(26, 0, 36, 0.7); }
+.lr-screen-flash.crimson-flash { background: radial-gradient(circle, rgba(255, 34, 0, 0.5) 0%, transparent 75%); }
+.lr-screen-flash.holy-flash { background: rgba(255, 248, 180, 0.3); }
+.lr-screen-flash.blood-flash { background: rgba(255, 0, 50, 0.4); animation: lr-blood-strobe 0.6s steps(3); }
+
+@keyframes lr-flash-fade {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes lr-lightning-strobe {
+  0%, 30%, 70% { opacity: 0.8; }
+  15%, 50%, 100% { opacity: 0; }
+}
+
+@keyframes lr-blood-strobe {
+  0%, 40% { opacity: 0.7; }
+  20%, 80%, 100% { opacity: 0; }
+}
+
+/* 1. Kamehameha Beam FX */
+.lr-fx-kamehameha .lr-charge-orb {
+  position: absolute;
+  top: 50%;
+  left: 5%;
+  transform: translateY(-50%);
+  width: 90px;
+  height: 90px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 20%, #8be9fd 60%, transparent 80%);
+  box-shadow: 0 0 50px #00ffff, 0 0 100px #0088ff;
+  animation: lr-orb-pulse 0.8s infinite alternate;
+}
+
+.lr-fx-kamehameha .lr-energy-beam {
+  position: absolute;
+  top: 50%;
+  left: 8%;
+  transform: translateY(-50%);
+  width: 0;
+  height: 140px;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 255, 255, 0.8) 25%, #ffffff 50%, rgba(0, 255, 255, 0.8) 75%, transparent 100%);
+  box-shadow: 0 0 50px #00ffff, 0 0 120px #0055ff;
+  animation: lr-beam-fire 2.8s ease-out forwards;
+}
+
+@keyframes lr-orb-pulse {
+  from { transform: translateY(-50%) scale(0.9); }
+  to { transform: translateY(-50%) scale(1.2); }
+}
+
+@keyframes lr-beam-fire {
+  0% { width: 0; opacity: 0; }
+  15% { width: 100vw; opacity: 1; height: 160px; }
+  75% { width: 100vw; opacity: 1; height: 130px; }
+  100% { width: 100vw; opacity: 0; height: 60px; }
+}
+
+/* 2. Spirit Bomb FX */
+.lr-fx-spirit-bomb .lr-spirit-sphere {
+  position: absolute;
+  top: -80px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 15%, #8be9fd 55%, transparent 75%);
+  box-shadow: 0 0 80px #8be9fd, 0 0 160px #50fa7b;
+  animation: lr-spirit-descend 3.2s ease-in-out forwards;
+}
+
+@keyframes lr-spirit-descend {
+  0% { transform: translateX(-50%) translateY(0) scale(0.7); opacity: 0; }
+  30% { opacity: 1; transform: translateX(-50%) translateY(100px) scale(1.1); }
+  80% { opacity: 1; transform: translateX(-50%) translateY(180px) scale(1.2); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(220px) scale(1.6); }
+}
+
+/* 3. Chidori Lightning FX */
+.lr-fx-chidori .lr-lightning-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.lr-fx-chidori .lightning-bolt {
+  fill: none;
+  stroke: #8be9fd;
+  stroke-width: 5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 12px #00ffff) drop-shadow(0 0 24px #50fa7b);
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: lr-bolt-strike 2.6s linear forwards;
+}
+
+.lr-fx-chidori .bolt-2 { stroke: #ffffff; stroke-width: 4; animation-delay: 0.15s; }
+.lr-fx-chidori .bolt-3 { stroke: #bd93f9; stroke-width: 3; animation-delay: 0.3s; }
+.lr-fx-chidori .bolt-4 { stroke: #8be9fd; stroke-width: 4; animation-delay: 0.45s; }
+
+@keyframes lr-bolt-strike {
+  0% { stroke-dashoffset: 1000; opacity: 1; }
+  25% { stroke-dashoffset: 0; opacity: 1; }
+  60% { stroke-dashoffset: 0; opacity: 0.9; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* 4. Rasengan Chakra Vortex */
+.lr-fx-rasengan .lr-rasengan-orb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 20%, #8be9fd 60%, transparent 80%);
+  box-shadow: 0 0 60px #00ffff, 0 0 120px #0066ff;
+  animation: lr-rasengan-expand 2.8s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.lr-fx-rasengan .vortex-1, .lr-fx-rasengan .vortex-2 {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 4px dashed #ffffff;
+  animation: lr-spin 0.6s linear infinite;
+}
+
+.lr-fx-rasengan .vortex-2 {
+  border-color: #50fa7b;
+  animation: lr-spin-reverse 0.4s linear infinite;
+}
+
+@keyframes lr-rasengan-expand {
+  0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0; }
+  30% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; }
+  75% { transform: translate(-50%, -50%) scale(1.3); opacity: 0.9; }
+  100% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; }
+}
+
+@keyframes lr-spin { to { transform: rotate(360deg); } }
+@keyframes lr-spin-reverse { to { transform: rotate(-360deg); } }
+
+/* 5. Dimension Slash FX */
+.lr-fx-dimension-slash .lr-slash-cut {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 150vw;
+  height: 8px;
+  transform: translate(-20%, -50%) rotate(-32deg);
+  background: #ff0055;
+  box-shadow: 0 0 30px #ff0055, 0 0 70px #ff00bb, 0 0 120px #000000;
+  animation: lr-dimension-cut 2.8s ease-out forwards;
+}
+
+@keyframes lr-dimension-cut {
+  0% { width: 0; opacity: 0; }
+  20% { width: 150vw; opacity: 1; height: 10px; }
+  75% { width: 150vw; opacity: 1; height: 8px; }
+  100% { width: 150vw; opacity: 0; height: 2px; }
+}
+
+/* 6. Getsuga Tensho Wave */
+.lr-fx-getsuga .lr-getsuga-crescent {
+  position: absolute;
+  top: 45%;
+  left: -200px;
+  width: 180px;
+  height: 480px;
+  transform: translateY(-50%) rotate(15deg);
+  border-radius: 50%;
+  box-shadow: 40px 0 0 0 #000000, 48px 0 25px 0 #ff2200, 56px 0 50px 0 #ff0000;
+  animation: lr-getsuga-sweep 2.8s cubic-bezier(0.1, 0.7, 0.1, 1) forwards;
+}
+
+@keyframes lr-getsuga-sweep {
+  0% { left: -220px; opacity: 0; }
+  25% { opacity: 1; }
+  100% { left: 110vw; opacity: 0; }
+}
+
+/* 7. Megiddo Laser Rain */
+.lr-fx-megiddo .lr-megiddo-sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.lr-megiddo-laser {
+  position: absolute;
+  top: -100px;
+  width: 4px;
+  height: 250px;
+  background: linear-gradient(180deg, #ffffff, #f1fa8c, transparent);
+  box-shadow: 0 0 12px #f1fa8c, 0 0 24px #ffb86c;
+  transform: rotate(25deg);
+  animation: lr-laser-fall 0.7s linear infinite;
+}
+
+@keyframes lr-laser-fall {
+  0% { transform: translateY(0) rotate(25deg); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translateY(120vh) rotate(25deg); opacity: 0; }
+}
+
+/* 8. Za Warudo Inversion & Menacing Kanji */
+.lr-fx-za-warudo .lr-time-inversion-wave {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 0, 40, 0.45);
+  backdrop-filter: invert(0.9) hue-rotate(180deg);
+  animation: lr-time-pulse 3.2s ease-in-out forwards;
+}
+
+.lr-fx-za-warudo .lr-jojo-kanji-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.lr-jojo-kanji {
+  position: absolute;
+  bottom: 0;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 28px;
+  color: #bd93f9;
+  text-shadow: 3px 3px 0 #000, 0 0 12px #ff79c6;
+  animation: lr-kanji-float 2.5s ease-out forwards;
+}
+
+@keyframes lr-time-pulse {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes lr-kanji-float {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  25% { opacity: 1; transform: translateY(-80px) scale(1); }
+  100% { transform: translateY(-400px) scale(1.4); opacity: 0; }
+}
+
+/* 9. Unlimited Void Space Distortion */
+.lr-fx-unlimited-void .lr-cosmos-blackhole {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: #000000;
+  box-shadow: 0 0 50px #8be9fd, 0 0 100px #bd93f9, 0 0 160px #50fa7b;
+  animation: lr-void-warp 3.2s ease-in-out forwards;
+}
+
+@keyframes lr-void-warp {
+  0% { transform: translate(-50%, -50%) scale(0.1); opacity: 0; }
+  35% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; }
+  75% { transform: translate(-50%, -50%) scale(1.2); opacity: 0.9; }
+  100% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; }
+}
+
+/* 10. Sukuna Cleave & Dismantle Grid */
+.lr-fx-sukuna-cleave .lr-cleave-grid {
+  position: absolute;
+  inset: 0;
+}
+
+.lr-fx-sukuna-cleave .lr-slash-line {
+  position: absolute;
+  background: #ff1744;
+  box-shadow: 0 0 15px #ff1744, 0 0 30px #b71c1c;
+  animation: lr-cleave-slash 2.6s ease-out forwards;
+}
+
+.slash-h1 { top: 30%; left: 0; width: 100vw; height: 3px; }
+.slash-h2 { top: 65%; left: 0; width: 100vw; height: 3px; animation-delay: 0.1s; }
+.slash-v1 { top: 0; left: 45%; width: 3px; height: 100vh; animation-delay: 0.15s; }
+.slash-d1 { top: 0; left: 0; width: 140vw; height: 3px; transform: rotate(25deg); transform-origin: top left; animation-delay: 0.2s; }
+.slash-d2 { top: 0; right: 0; width: 140vw; height: 3px; transform: rotate(-25deg); transform-origin: top right; animation-delay: 0.25s; }
+
+@keyframes lr-cleave-slash {
+  0% { opacity: 0; transform: scaleX(0); }
+  25% { opacity: 1; transform: scaleX(1); }
+  70% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+/* 11. Solo Leveling Arise Mist */
+.lr-fx-arise .lr-shadow-mist-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  height: 45vh;
+  background: linear-gradient(0deg, rgba(8, 0, 24, 0.85) 0%, rgba(30, 0, 70, 0.5) 60%, transparent 100%);
+  animation: lr-mist-rise 3.2s ease-out forwards;
+}
+
+.lr-fx-arise .lr-shadow-monarch-eyes {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  gap: 80px;
+}
+
+.lr-fx-arise .lr-eye {
+  width: 28px;
+  height: 10px;
+  background: #8be9fd;
+  box-shadow: 0 0 20px #8be9fd, 0 0 40px #bd93f9;
+  border-radius: 50%;
+  animation: lr-eyes-flare 3.2s ease-in-out forwards;
+}
+
+@keyframes lr-mist-rise {
+  0% { transform: translateY(100px); opacity: 0; }
+  30% { transform: translateY(0); opacity: 1; }
+  80% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+@keyframes lr-eyes-flare {
+  0% { transform: scale(0.2); opacity: 0; }
+  35% { transform: scale(1.2); opacity: 1; }
+  75% { transform: scale(1); opacity: 0.9; }
+  100% { transform: scale(0.6); opacity: 0; }
+}
+
+/* 12. Colossal Titan Lightning */
+.lr-fx-titan .lr-titan-lightning-bolt {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 100vh;
+  background: linear-gradient(180deg, #ffffff 0%, #f1fa8c 50%, #ffb86c 100%);
+  box-shadow: 0 0 60px #f1fa8c, 0 0 120px #ff5555;
+  animation: lr-titan-strike 3s ease-out forwards;
+}
+
+@keyframes lr-titan-strike {
+  0% { transform: translateX(-50%) scaleY(0); opacity: 0; }
+  15% { transform: translateX(-50%) scaleY(1); opacity: 1; }
+  60% { opacity: 0.9; width: 45px; }
+  100% { opacity: 0; width: 10px; }
+}
+
+/* ==========================================================================
+   Notepad Thematic Takeover Visual Overhauls
+   ========================================================================== */
+
+/* 1. Bleach: Ichigo Hollow / Bankai */
+#leetrepeat-notepad-modal.theme-ichigo-bankai {
+  border-color: #ff2200 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(255, 34, 0, 0.75) !important;
+  background: #060003 !important;
+}
+#leetrepeat-notepad-modal.theme-ichigo-bankai .lr-notepad-header {
+  background: #080005 !important;
+  border-bottom-color: #ff2200 !important;
+}
+#leetrepeat-notepad-modal.theme-ichigo-bankai .lr-notepad-title {
+  color: #ff3300 !important;
+  text-shadow: 0 0 10px #ff0000, 2px 2px 0 #000;
+}
+#leetrepeat-notepad-modal.theme-ichigo-bankai .lr-notepad-status {
+  border-color: #ff2200 !important;
+  color: #ff3300 !important;
+  background: #1a0006 !important;
+}
+#leetrepeat-notepad-modal.theme-ichigo-bankai .lr-notepad-tabs {
+  background: #140008 !important;
+  border-bottom-color: #ff2200 !important;
+}
+#leetrepeat-notepad-modal.theme-ichigo-bankai .lr-notepad-textarea {
+  background: #040002 !important;
+  border-color: #ff2200 !important;
+  color: #fff3e6 !important;
+  caret-color: #ff2200 !important;
+  box-shadow: inset 0 0 18px rgba(255, 34, 0, 0.25) !important;
+}
+#leetrepeat-notepad-modal.theme-ichigo-bankai .lr-notepad-footer {
+  border-top-color: #ff2200 !important;
+  background: #080005 !important;
+}
+
+/* 2. Dragon Ball Z: Super Saiyan */
+#leetrepeat-notepad-modal.theme-super-saiyan {
+  border-color: #ffe600 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 28px rgba(255, 230, 0, 0.8) !important;
+  background: #141200 !important;
+}
+#leetrepeat-notepad-modal.theme-super-saiyan .lr-notepad-header {
+  background: #121000 !important;
+  border-bottom-color: #ffe600 !important;
+}
+#leetrepeat-notepad-modal.theme-super-saiyan .lr-notepad-title {
+  color: #ffe600 !important;
+  text-shadow: 0 0 10px #ff9900, 2px 2px 0 #000;
+}
+#leetrepeat-notepad-modal.theme-super-saiyan .lr-notepad-status {
+  border-color: #ffe600 !important;
+  color: #ffe600 !important;
+  background: #242000 !important;
+}
+#leetrepeat-notepad-modal.theme-super-saiyan .lr-notepad-textarea {
+  background: #0a0900 !important;
+  border-color: #ffe600 !important;
+  color: #ffffea !important;
+  box-shadow: inset 0 0 16px rgba(255, 230, 0, 0.25) !important;
+}
+
+/* 3. Naruto: Nine-Tails Kurama Chakra */
+#leetrepeat-notepad-modal.theme-nine-tails {
+  border-color: #ff4500 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(255, 69, 0, 0.85) !important;
+}
+#leetrepeat-notepad-modal.theme-nine-tails .lr-notepad-title {
+  color: #ff4500 !important;
+  text-shadow: 0 0 8px #ff0000;
+}
+#leetrepeat-notepad-modal.theme-nine-tails .lr-notepad-textarea {
+  border-color: #ff4500 !important;
+  color: #fff4ea !important;
+  box-shadow: inset 0 0 16px rgba(255, 69, 0, 0.2) !important;
+}
+
+/* 4. Black Clover: Black Asta Anti-Magic */
+#leetrepeat-notepad-modal.theme-black-asta {
+  border-color: #ff0055 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(255, 0, 85, 0.75) !important;
+  background: #080005 !important;
+}
+#leetrepeat-notepad-modal.theme-black-asta .lr-notepad-title {
+  color: #ff0055 !important;
+}
+#leetrepeat-notepad-modal.theme-black-asta .lr-notepad-textarea {
+  border-color: #ff0055 !important;
+  background: #040002 !important;
+}
+
+/* 5. Tensura: Tempest Slime Matrix */
+#leetrepeat-notepad-modal.theme-rimuru-slime {
+  border-color: #00ffff !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(0, 255, 255, 0.75) !important;
+}
+#leetrepeat-notepad-modal.theme-rimuru-slime .lr-notepad-title {
+  color: #00ffff !important;
+}
+#leetrepeat-notepad-modal.theme-rimuru-slime .lr-notepad-textarea {
+  border-color: #00ffff !important;
+  color: #e6ffff !important;
+  box-shadow: inset 0 0 16px rgba(0, 255, 255, 0.2) !important;
+}
+
+/* 6. Iruma Demon School: Wicked Phase */
+#leetrepeat-notepad-modal.theme-iruma-wicked {
+  border-color: #bd93f9 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(189, 147, 249, 0.85) !important;
+}
+#leetrepeat-notepad-modal.theme-iruma-wicked .lr-notepad-title {
+  color: #ff79c6 !important;
+}
+#leetrepeat-notepad-modal.theme-iruma-wicked .lr-notepad-textarea {
+  border-color: #bd93f9 !important;
+  color: #f7f2ff !important;
+}
+
+/* 7. Mushoku Tensei: Water Saint Magic */
+#leetrepeat-notepad-modal.theme-mushoku-magic {
+  border-color: #8be9fd !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 25px rgba(139, 233, 253, 0.8) !important;
+}
+#leetrepeat-notepad-modal.theme-mushoku-magic .lr-notepad-title {
+  color: #8be9fd !important;
+}
+#leetrepeat-notepad-modal.theme-mushoku-magic .lr-notepad-textarea {
+  border-color: #8be9fd !important;
+}
+
+/* 8. Jujutsu Kaisen: Black Flash */
+#leetrepeat-notepad-modal.theme-black-flash {
+  border-color: #ff1744 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(255, 23, 68, 0.8) !important;
+}
+#leetrepeat-notepad-modal.theme-black-flash .lr-notepad-title {
+  color: #ff1744 !important;
+}
+
+/* 9. JoJo: Stand Power */
+#leetrepeat-notepad-modal.theme-jojo-stand {
+  border-color: #d4af37 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(212, 175, 55, 0.8) !important;
+}
+#leetrepeat-notepad-modal.theme-jojo-stand .lr-notepad-title {
+  color: #d4af37 !important;
+}
+
+/* 10. Cyberpunk: Sandevistan Glitch */
+#leetrepeat-notepad-modal.theme-edgerunners-glitch {
+  border-color: #ffe600 !important;
+  box-shadow: 6px 6px 0 #000000, 0 0 26px rgba(255, 230, 0, 0.85) !important;
+}
+#leetrepeat-notepad-modal.theme-edgerunners-glitch .lr-notepad-title {
+  color: #00fff0 !important;
+}

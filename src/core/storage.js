@@ -16,7 +16,8 @@ const STORAGE_KEYS = {
   PROBLEMS: 'leetrepeat_problems',
   SETTINGS: 'leetrepeat_settings',
   REVIEWS: 'leetrepeat_reviews_history',
-  DAILY_SESSION: 'leetrepeat_daily_session'
+  DAILY_SESSION: 'leetrepeat_daily_session',
+  NOTEPAD: 'leetrepeat_notepad'
 };
 
 // In-memory fallback storage for unit tests or environments without chrome.storage
@@ -24,7 +25,8 @@ const memoryStore = {
   [STORAGE_KEYS.PROBLEMS]: {},
   [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
   [STORAGE_KEYS.REVIEWS]: [],
-  [STORAGE_KEYS.DAILY_SESSION]: null
+  [STORAGE_KEYS.DAILY_SESSION]: null,
+  [STORAGE_KEYS.NOTEPAD]: { content: '', updatedAt: null }
 };
 
 /**
@@ -136,6 +138,64 @@ export async function deleteProblem(slug) {
     return true;
   }
   return false;
+}
+
+/**
+ * Get notepad state (universal scratchpad for all things)
+ */
+export async function getNotepad() {
+  const data = await getFromStorage(STORAGE_KEYS.NOTEPAD);
+  if (!data || typeof data !== 'object') {
+    return { content: '', updatedAt: null };
+  }
+  return {
+    content: typeof data.content === 'string' ? data.content : '',
+    updatedAt: data.updatedAt || null,
+    buttonPos: data.buttonPos || null,
+    windowPos: data.windowPos || null
+  };
+}
+
+/**
+ * Save notepad state
+ */
+export async function saveNotepad(notepadData) {
+  const current = await getNotepad();
+  const updated = {
+    ...current,
+    ...(typeof notepadData === 'string' ? { content: notepadData } : notepadData),
+    updatedAt: new Date().toISOString()
+  };
+  await setToStorage(STORAGE_KEYS.NOTEPAD, updated);
+  return updated;
+}
+
+/**
+ * Get saved draggable position of top-right notepad button
+ */
+export async function getNotepadButtonPos() {
+  const notepad = await getNotepad();
+  return notepad.buttonPos || null;
+}
+
+/**
+ * Save draggable position of top-right notepad button
+ */
+export async function saveNotepadButtonPos(pos) {
+  const notepad = await getNotepad();
+  return saveNotepad({ ...notepad, buttonPos: pos });
+}
+
+/**
+ * Updates notes for a specific problem
+ */
+export async function updateProblemNotes(slug, notes) {
+  if (!slug) return null;
+  const problem = await getProblem(slug);
+  if (!problem) {
+    return saveProblem({ slug, notes });
+  }
+  return saveProblem({ ...problem, notes });
 }
 
 /**
@@ -993,6 +1053,7 @@ export async function exportData() {
   const settings = await getSettings();
   const reviews = await getReviewHistory();
   const dailySession = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+  const notepad = await getNotepad();
 
   return JSON.stringify({
     version: '1.0.0',
@@ -1000,7 +1061,8 @@ export async function exportData() {
     problems,
     settings,
     reviews,
-    dailySession
+    dailySession,
+    notepad
   }, null, 2);
 }
 
@@ -1028,6 +1090,9 @@ export async function importData(jsonString) {
     } else {
       await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
     }
+    if (data.notepad && typeof data.notepad === 'object') {
+      await setToStorage(STORAGE_KEYS.NOTEPAD, data.notepad);
+    }
 
     notifyBackgroundUpdate();
     return true;
@@ -1045,6 +1110,7 @@ export async function clearAllData() {
   await setToStorage(STORAGE_KEYS.REVIEWS, []);
   await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
   await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
+  await setToStorage(STORAGE_KEYS.NOTEPAD, { content: '', updatedAt: null });
   notifyBackgroundUpdate();
 }
 

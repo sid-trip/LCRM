@@ -108,12 +108,15 @@ These are absolute rules derived directly from user feedback. **Never violate th
 │   │   ├── srs.js                  # SM-2 & Leitner scheduling algorithms
 │   │   ├── dateUtils.js            # Calendar math, date bucketing, streak calculation
 │   │   ├── leetcode.js             # 1-Click authenticated session API & GraphQL scrapers
-│   │   └── storage.js              # chrome.storage.local wrapper with memory fallback
+│   │   ├── animeFx.js              # Intensive anime visual attacks & notepad theme takeover FX
+│   │   ├── easterEggs.js           # Retro anime easter egg library & Konami tracker
+│   │   └── storage.js              # chrome.storage.local wrapper with memory fallback & notepad store
 │   └── icons/                      # 16, 32, 48, 128px pixel icons
 └── tests/
     ├── dateUtils.test.js           # Unit tests for date utilities and same-day checks
     ├── srs.test.js                 # Unit tests for SM-2 and Leitner algorithms
     ├── storage.test.js             # Unit tests for storage CRUD, review logging, deduplication
+    ├── notepad-and-easter-eggs.test.js # Unit tests for draggable notepad & anime easter eggs
     ├── submission-filter.test.js   # Integration tests for interceptor verdict filtering
     ├── session-sync.test.js        # Tests for 1-click account session sync & backlog dispersion
     └── verification.test.js        # Manifest V3 validation & syntax verification

@@ -18,7 +18,9 @@ import {
   addExtraQuestsToDailySession,
   getRestDayStatus,
   unlockRestDay,
-  getHeatmapData
+  getHeatmapData,
+  getNotepad,
+  saveNotepad
 } from '../core/storage.js';
 import { fetchProblemDetails, parseSlugFromUrl, checkLeetCodeSession } from '../core/leetcode.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
@@ -36,6 +38,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initHistorySync();
   initArchiveControls();
   initConfigTab();
+  initPopupNotepad();
   await refreshHudAndViews();
 });
 
@@ -760,4 +763,64 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function initPopupNotepad() {
+  const btn = document.getElementById('hud-notepad-btn');
+  const overlay = document.getElementById('popup-notepad-overlay');
+  const closeBtn = document.getElementById('popup-notepad-close');
+  const textarea = /** @type {HTMLTextAreaElement} */ (document.getElementById('popup-notepad-text'));
+  const statusBadge = document.getElementById('popup-notepad-status');
+  const countsSpan = document.getElementById('popup-notepad-counts');
+  const copyBtn = document.getElementById('popup-notepad-copy');
+
+  if (!btn || !overlay || !textarea) return;
+
+  function updateCounts() {
+    const val = textarea.value;
+    const lines = val ? val.split('\n').length : 1;
+    if (countsSpan) countsSpan.textContent = `LINES: ${lines} • CHARS: ${val.length}`;
+  }
+
+  btn.addEventListener('click', async () => {
+    const data = await getNotepad();
+    textarea.value = data?.content || '';
+    updateCounts();
+    overlay.style.display = 'flex';
+    textarea.focus();
+  });
+
+  closeBtn?.addEventListener('click', () => {
+    overlay.style.display = 'none';
+  });
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      overlay.style.display = 'none';
+    }
+  });
+
+  let saveTimeout = null;
+  textarea.addEventListener('input', () => {
+    updateCounts();
+    if (statusBadge) statusBadge.textContent = 'SAVING...';
+    if (saveTimeout) clearTimeout(saveTimeout);
+    saveTimeout = setTimeout(async () => {
+      await saveNotepad({ content: textarea.value });
+      if (statusBadge) statusBadge.textContent = 'SAVED 💾';
+    }, 300);
+  });
+
+  copyBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(textarea.value);
+      copyBtn.textContent = 'COPIED! 📋';
+      setTimeout(() => { copyBtn.textContent = 'COPY'; }, 1500);
+    } catch {
+      textarea.select();
+      document.execCommand('copy');
+      copyBtn.textContent = 'COPIED! 📋';
+      setTimeout(() => { copyBtn.textContent = 'COPY'; }, 1500);
+    }
+  });
 }
