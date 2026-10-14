@@ -4,9 +4,11 @@
  */
 
 import { fetchProblemDetails, parseSlugFromUrl, extractProblemFromDOM, fetchProblemSubmissionHistory, fetchCurrentUserInfo } from '../core/leetcode.js';
-import { getProblem, logReview, getSettings, saveSettings, recordSubmissionOnly } from '../core/storage.js';
+import { getProblem, logReview, getSettings, saveSettings, recordSubmissionOnly, getNotepad, saveNotepad, getNotepadButtonPos, saveNotepadButtonPos, updateProblemNotes } from '../core/storage.js';
 import { getSchedulePreview, RECALL_RATINGS } from '../core/srs.js';
 import { isDue, formatRelative, formatDate, isReviewedToday } from '../core/dateUtils.js';
+import { getRandomEasterEgg, matchEasterEggByText, createKonamiTracker, ANIME_EASTER_EGGS } from '../core/easterEggs.js';
+import { executeScreenAttack, applyNotepadTheme, triggerRandomVisualEasterEgg, SCREEN_ATTACKS, NOTEPAD_THEMES } from '../core/animeFx.js';
 
 let lastProcessedSubmissionTime = 0;
 let lastProcessedSubmissionId = null;
@@ -158,6 +160,13 @@ async function handleAcceptedSubmission(submissionDetails) {
           showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates);
         }
       );
+
+      // 40% chance of an intensive anime attack zapping across the code to celebrate!
+      if (Math.random() < 0.40) {
+        setTimeout(() => {
+          executeScreenAttack();
+        }, 1200);
+      }
     } catch (err) {
       console.error('[LeetRecall] Auto-save review failed:', err);
     }
@@ -305,6 +314,12 @@ async function showCelebratoryModal(problemMeta, existingRecord, submissionDetai
 
       showPixelToast(`★ #${problemMeta.frontendId} ENROLLED IN SRS! ★`);
       updateFloatingWidget();
+
+      if (Math.random() < 0.40) {
+        setTimeout(() => {
+          executeScreenAttack();
+        }, 600);
+      }
     } catch (err) {
       console.error('[LeetRecall] Save failed:', err);
     }
@@ -550,6 +565,450 @@ function showPixelToastWithAction(message, actionLabel, onAction) {
   }, 5000);
 }
 
+// 9. Secret Anime Easter Egg Display System
+let currentAnimeEgg = null;
+let lastEggTriggerTime = 0;
+
+function showAnimeEasterEgg(egg) {
+  if (!egg) return;
+  const now = Date.now();
+  if (now - lastEggTriggerTime < 3500) return;
+  lastEggTriggerTime = now;
+
+  if (currentAnimeEgg) {
+    currentAnimeEgg.remove();
+    currentAnimeEgg = null;
+  }
+
+  const eggEl = document.createElement('div');
+  eggEl.id = 'leetrepeat-anime-egg';
+  eggEl.className = 'leetrepeat-anime-egg';
+  eggEl.innerHTML = `
+    <div class="lr-egg-header">
+      <span class="lr-egg-badge" style="color:${egg.themeColor || '#ff79c6'};border-color:${egg.themeColor || '#ff79c6'};">
+        ★ [${escapeHtml(egg.anime.toUpperCase())}] ★
+      </span>
+      <button class="lr-egg-close" id="lr-egg-close-btn">[X]</button>
+    </div>
+    <div class="lr-egg-content">
+      <span class="lr-egg-icon">${egg.icon || '👾'}</span>
+      <span class="lr-egg-quote">${escapeHtml(egg.quote)}</span>
+    </div>
+  `;
+
+  appendToPage(eggEl);
+  currentAnimeEgg = eggEl;
+
+  eggEl.querySelector('#lr-egg-close-btn')?.addEventListener('click', () => {
+    eggEl.remove();
+    currentAnimeEgg = null;
+  });
+
+  setTimeout(() => {
+    if (eggEl.parentElement) {
+      eggEl.style.opacity = '0';
+      eggEl.style.transform = 'translate(-50%, -15px)';
+      setTimeout(() => eggEl.remove(), 300);
+    }
+  }, 7500);
+}
+
+// 10. Draggable Retro Notepad Button & Modal Interface
+let currentNotepadModal = null;
+let activeNotepadTab = 'global';
+let notepadSaveTimeout = null;
+
+async function initDraggableNotepadButton() {
+  let button = document.getElementById('leetrepeat-notepad-button');
+  if (!button) {
+    button = document.createElement('div');
+    button.id = 'leetrepeat-notepad-button';
+    button.title = 'Drag to reposition • Click to open 8-Bit Notepad';
+    button.innerHTML = `
+      <span class="widget-icon">📝</span>
+      <span>NOTEPAD</span>
+    `;
+    appendToPage(button);
+  }
+
+  // Restore saved position if present
+  try {
+    const savedPos = await getNotepadButtonPos();
+    if (savedPos && savedPos.left && savedPos.top) {
+      const leftNum = parseInt(savedPos.left, 10);
+      const topNum = parseInt(savedPos.top, 10);
+      if (!isNaN(leftNum) && !isNaN(topNum)) {
+        const clampLeft = Math.max(8, Math.min(window.innerWidth - 130, leftNum));
+        const clampTop = Math.max(8, Math.min(window.innerHeight - 50, topNum));
+        button.style.left = `${clampLeft}px`;
+        button.style.top = `${clampTop}px`;
+        button.style.right = 'auto';
+        button.style.bottom = 'auto';
+      }
+    }
+  } catch (err) {
+    // Ignore in case of storage glitch
+  }
+
+  // Setup dragging
+  let isDragging = false;
+  let hasMoved = false;
+  let startX = 0;
+  let startY = 0;
+  let shiftX = 0;
+  let shiftY = 0;
+
+  function onMouseDown(e) {
+    if (e.button !== 0) return;
+    startX = e.clientX;
+    startY = e.clientY;
+    hasMoved = false;
+    isDragging = false;
+
+    const rect = button.getBoundingClientRect();
+    shiftX = e.clientX - rect.left;
+    shiftY = e.clientY - rect.top;
+
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+  }
+
+  function onMouseMove(e) {
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (!hasMoved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+      hasMoved = true;
+      isDragging = true;
+      button.classList.add('is-dragging');
+    }
+
+    if (isDragging) {
+      e.preventDefault();
+      let newLeft = e.clientX - shiftX;
+      let newTop = e.clientY - shiftY;
+
+      const maxLeft = Math.max(10, window.innerWidth - button.offsetWidth - 8);
+      const maxTop = Math.max(10, window.innerHeight - button.offsetHeight - 8);
+      newLeft = Math.max(8, Math.min(maxLeft, newLeft));
+      newTop = Math.max(8, Math.min(maxTop, newTop));
+
+      button.style.left = `${newLeft}px`;
+      button.style.top = `${newTop}px`;
+      button.style.right = 'auto';
+      button.style.bottom = 'auto';
+    }
+  }
+
+  async function onMouseUp(e) {
+    document.removeEventListener('mousemove', onMouseMove);
+    document.removeEventListener('mouseup', onMouseUp);
+
+    if (isDragging) {
+      button.classList.remove('is-dragging');
+      try {
+        await saveNotepadButtonPos({
+          left: button.style.left,
+          top: button.style.top
+        });
+      } catch {
+        // Ignore
+      }
+      setTimeout(() => {
+        isDragging = false;
+        hasMoved = false;
+      }, 50);
+    } else if (!hasMoved) {
+      toggleNotepadModal();
+    }
+  }
+
+  button.addEventListener('mousedown', onMouseDown);
+}
+
+async function toggleNotepadModal() {
+  if (currentNotepadModal) {
+    currentNotepadModal.remove();
+    currentNotepadModal = null;
+    return;
+  }
+
+  const slug = parseSlugFromUrl(window.location.pathname);
+  let problem = null;
+  if (slug) {
+    try {
+      problem = await getProblem(slug);
+    } catch {
+      // Ignore
+    }
+  }
+
+  const notepadData = await getNotepad();
+  const globalContent = notepadData?.content || '';
+  const problemContent = problem?.notes || '';
+
+  const modal = document.createElement('div');
+  modal.id = 'leetrepeat-notepad-modal';
+
+  modal.innerHTML = `
+    <div class="lr-notepad-header" id="lr-notepad-drag-handle">
+      <div class="lr-notepad-title-group">
+        <span style="font-size:13px;">📝</span>
+        <span class="lr-notepad-title">8-BIT NOTEPAD</span>
+        <span class="lr-notepad-status" id="lr-notepad-status">SAVED 💾</span>
+      </div>
+      <div class="lr-notepad-header-actions">
+        <button class="lr-notepad-icon-btn lr-notepad-close-btn" id="lr-notepad-close" title="Close Notepad">[X]</button>
+      </div>
+    </div>
+
+    <div class="lr-notepad-tabs">
+      <button class="lr-notepad-tab-btn ${activeNotepadTab === 'global' ? 'active' : ''}" data-tab="global">
+        🌐 ALL THINGS
+      </button>
+      ${slug ? `
+        <button class="lr-notepad-tab-btn ${activeNotepadTab === 'problem' ? 'active' : ''}" data-tab="problem">
+          👾 THIS QUEST ${problem?.frontendId && problem.frontendId !== '?' ? `(#${problem.frontendId})` : ''}
+        </button>
+      ` : ''}
+    </div>
+
+    <div class="lr-notepad-body">
+      <textarea
+        id="lr-notepad-input"
+        class="lr-notepad-textarea"
+        placeholder="> Write notes, algorithms, edge cases, formulas, or anything you need..."
+        spellcheck="false"
+      >${activeNotepadTab === 'global' ? escapeHtml(globalContent) : escapeHtml(problemContent)}</textarea>
+    </div>
+
+    <div class="lr-notepad-footer">
+      <span class="lr-notepad-counts" id="lr-notepad-counts">LINES: 1 • CHARS: 0</span>
+      <div class="lr-notepad-footer-actions">
+        <button class="lr-btn lr-btn-secondary" id="lr-notepad-copy-btn" style="padding:4px 8px;font-size:7px;">COPY</button>
+        <button class="lr-btn lr-btn-secondary" id="lr-notepad-clear-btn" style="padding:4px 8px;font-size:7px;color:#ff5555;">CLEAR</button>
+      </div>
+    </div>
+  `;
+
+  appendToPage(modal);
+  currentNotepadModal = modal;
+
+  const textarea = modal.querySelector('#lr-notepad-input');
+  const statusBadge = modal.querySelector('#lr-notepad-status');
+  const countsSpan = modal.querySelector('#lr-notepad-counts');
+  const closeBtn = modal.querySelector('#lr-notepad-close');
+  const copyBtn = modal.querySelector('#lr-notepad-copy-btn');
+  const clearBtn = modal.querySelector('#lr-notepad-clear-btn');
+  const dragHandle = modal.querySelector('#lr-notepad-drag-handle');
+  const tabButtons = modal.querySelectorAll('.lr-notepad-tab-btn');
+
+  function updateCounts() {
+    const val = textarea.value;
+    const lines = val ? val.split('\n').length : 1;
+    const chars = val.length;
+    countsSpan.textContent = `LINES: ${lines} • CHARS: ${chars}`;
+  }
+  updateCounts();
+  textarea.focus();
+
+  setupModalDrag(modal, dragHandle);
+
+  let typingKeystrokes = 0;
+  textarea.addEventListener('input', () => {
+    updateCounts();
+    statusBadge.textContent = 'SAVING...';
+    statusBadge.classList.add('saving');
+
+    // Spontaneous keystroke surprise roll
+    typingKeystrokes++;
+    if (typingKeystrokes % 75 === 0 && Math.random() < 0.35) {
+      triggerRandomVisualEasterEgg(modal);
+    }
+
+    // Specific keyword graphic attacks / takeovers
+    const lower = textarea.value.toLowerCase();
+    if (lower.includes('bankai')) {
+      applyNotepadTheme(modal, 'theme-ichigo-bankai');
+    } else if (lower.includes('kamehameha')) {
+      executeScreenAttack('kamehameha');
+    } else if (lower.includes('chidori')) {
+      executeScreenAttack('chidori');
+    } else if (lower.includes('dimension slash') || lower.includes('yami')) {
+      executeScreenAttack('dimension-slash');
+    } else if (lower.includes('za warudo') || lower.includes('toki wo tomare')) {
+      executeScreenAttack('za-warudo');
+    } else if (lower.includes('megiddo')) {
+      executeScreenAttack('megiddo');
+    } else if (lower.includes('super saiyan')) {
+      applyNotepadTheme(modal, 'theme-super-saiyan');
+    } else if (lower.includes('kurama') || lower.includes('nine tails')) {
+      applyNotepadTheme(modal, 'theme-nine-tails');
+    } else if (lower.includes('slime') || lower.includes('rimuru')) {
+      applyNotepadTheme(modal, 'theme-rimuru-slime');
+    } else if (lower.includes('wicked phase') || lower.includes('iruma')) {
+      applyNotepadTheme(modal, 'theme-iruma-wicked');
+    } else if (lower.includes('stone cannon') || lower.includes('rudeus')) {
+      executeScreenAttack('mushoku-stone-cannon');
+    }
+
+    if (notepadSaveTimeout) clearTimeout(notepadSaveTimeout);
+    notepadSaveTimeout = setTimeout(async () => {
+      const text = textarea.value;
+      if (activeNotepadTab === 'global') {
+        await saveNotepad({ content: text });
+      } else if (slug) {
+        await updateProblemNotes(slug, text);
+      }
+      statusBadge.textContent = 'SAVED 💾';
+      statusBadge.classList.remove('saving');
+    }, 300);
+  });
+
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const targetTab = btn.getAttribute('data-tab');
+      if (targetTab === activeNotepadTab) return;
+
+      const currentText = textarea.value;
+      if (activeNotepadTab === 'global') {
+        await saveNotepad({ content: currentText });
+      } else if (slug) {
+        await updateProblemNotes(slug, currentText);
+      }
+
+      activeNotepadTab = targetTab;
+      tabButtons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      if (activeNotepadTab === 'global') {
+        const freshNotepad = await getNotepad();
+        textarea.value = freshNotepad?.content || '';
+      } else if (slug) {
+        const freshProblem = await getProblem(slug);
+        textarea.value = freshProblem?.notes || '';
+      }
+      updateCounts();
+      textarea.focus();
+    });
+  });
+
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(textarea.value);
+      copyBtn.textContent = 'COPIED! 📋';
+      setTimeout(() => { copyBtn.textContent = 'COPY'; }, 1500);
+    } catch {
+      textarea.select();
+      document.execCommand('copy');
+      copyBtn.textContent = 'COPIED! 📋';
+      setTimeout(() => { copyBtn.textContent = 'COPY'; }, 1500);
+    }
+  });
+
+  clearBtn.addEventListener('click', async () => {
+    if (window.confirm('Clear all notes in this tab?')) {
+      textarea.value = '';
+      updateCounts();
+      if (activeNotepadTab === 'global') {
+        await saveNotepad({ content: '' });
+      } else if (slug) {
+        await updateProblemNotes(slug, '');
+      }
+      statusBadge.textContent = 'SAVED 💾';
+      statusBadge.classList.remove('saving');
+    }
+  });
+
+  closeBtn.addEventListener('click', () => {
+    modal.remove();
+    currentNotepadModal = null;
+  });
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape') {
+      if (currentNotepadModal) {
+        currentNotepadModal.remove();
+        currentNotepadModal = null;
+        document.removeEventListener('keydown', onKeyDown);
+      }
+    }
+  }
+  document.addEventListener('keydown', onKeyDown);
+}
+
+function setupModalDrag(modal, handle) {
+  let isDragging = false;
+  let startX = 0;
+  let startY = 0;
+  let shiftX = 0;
+  let shiftY = 0;
+
+  handle.addEventListener('mousedown', (e) => {
+    if (e.target.closest('button')) return;
+    isDragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    const rect = modal.getBoundingClientRect();
+    shiftX = e.clientX - rect.left;
+    shiftY = e.clientY - rect.top;
+
+    function onMouseMove(ev) {
+      if (!isDragging) return;
+      let newLeft = ev.clientX - shiftX;
+      let newTop = ev.clientY - shiftY;
+
+      const maxLeft = window.innerWidth - modal.offsetWidth - 10;
+      const maxTop = window.innerHeight - modal.offsetHeight - 10;
+      newLeft = Math.max(10, Math.min(maxLeft, newLeft));
+      newTop = Math.max(10, Math.min(maxTop, newTop));
+
+      modal.style.left = `${newLeft}px`;
+      modal.style.top = `${newTop}px`;
+      modal.style.right = 'auto';
+    }
+
+    function onMouseUp() {
+      isDragging = false;
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+    }
+
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+  });
+}
+
+// 11. Ambient Random Anime Easter Eggs & Konami Code Listener
+function initAmbientEasterEggs() {
+  const konamiHandler = createKonamiTracker(() => {
+    executeScreenAttack();
+  });
+  window.addEventListener('keydown', (e) => {
+    konamiHandler(e.key);
+  });
+
+  function scheduleNextAmbientEgg() {
+    // Spontaneous random delay between 75s and 210s (1m15s - 3m30s)
+    const delay = Math.floor(75000 + Math.random() * 135000);
+    setTimeout(() => {
+      // 70% chance to execute a spontaneous intensive visual easter egg (attack or theme takeover)
+      if (Math.random() < 0.70) {
+        triggerRandomVisualEasterEgg(currentNotepadModal);
+      }
+      scheduleNextAmbientEgg();
+    }, delay);
+  }
+  scheduleNextAmbientEgg();
+
+  // Spontaneous 20% surprise chance on page load after 15s
+  setTimeout(() => {
+    if (Math.random() < 0.20) {
+      triggerRandomVisualEasterEgg(currentNotepadModal);
+    }
+  }, 15000);
+}
+
 function escapeHtml(str) {
   if (!str) return '';
   return String(str)
@@ -561,6 +1020,8 @@ function escapeHtml(str) {
 
 injectNetworkInterceptor();
 setTimeout(initFloatingWidget, 1500);
+setTimeout(initDraggableNotepadButton, 1200);
+setTimeout(initAmbientEasterEggs, 2000);
 
 window.addEventListener('popstate', () => {
   setTimeout(updateFloatingWidget, 1000);

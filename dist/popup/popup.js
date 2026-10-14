@@ -659,13 +659,15 @@ query getQuestionDetail($titleSlug: String!) {
     PROBLEMS: "leetrepeat_problems",
     SETTINGS: "leetrepeat_settings",
     REVIEWS: "leetrepeat_reviews_history",
-    DAILY_SESSION: "leetrepeat_daily_session"
+    DAILY_SESSION: "leetrepeat_daily_session",
+    NOTEPAD: "leetrepeat_notepad"
   };
   var memoryStore = {
     [STORAGE_KEYS.PROBLEMS]: {},
     [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
     [STORAGE_KEYS.REVIEWS]: [],
-    [STORAGE_KEYS.DAILY_SESSION]: null
+    [STORAGE_KEYS.DAILY_SESSION]: null,
+    [STORAGE_KEYS.NOTEPAD]: { content: "", updatedAt: null }
   };
   function isChromeStorageAvailable() {
     return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
@@ -719,6 +721,28 @@ query getQuestionDetail($titleSlug: String!) {
     problems[slug] = updated;
     await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
     notifyBackgroundUpdate();
+    return updated;
+  }
+  async function getNotepad() {
+    const data = await getFromStorage(STORAGE_KEYS.NOTEPAD);
+    if (!data || typeof data !== "object") {
+      return { content: "", updatedAt: null };
+    }
+    return {
+      content: typeof data.content === "string" ? data.content : "",
+      updatedAt: data.updatedAt || null,
+      buttonPos: data.buttonPos || null,
+      windowPos: data.windowPos || null
+    };
+  }
+  async function saveNotepad(notepadData) {
+    const current = await getNotepad();
+    const updated = {
+      ...current,
+      ...typeof notepadData === "string" ? { content: notepadData } : notepadData,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    await setToStorage(STORAGE_KEYS.NOTEPAD, updated);
     return updated;
   }
   async function getRestDayStatus(referenceDate = /* @__PURE__ */ new Date()) {
@@ -1287,13 +1311,15 @@ query getQuestionDetail($titleSlug: String!) {
     const settings = await getSettings();
     const reviews = await getReviewHistory();
     const dailySession = await getFromStorage(STORAGE_KEYS.DAILY_SESSION);
+    const notepad = await getNotepad();
     return JSON.stringify({
       version: "1.0.0",
       exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
       problems,
       settings,
       reviews,
-      dailySession
+      dailySession,
+      notepad
     }, null, 2);
   }
   async function importData(jsonString) {
@@ -1316,6 +1342,9 @@ query getQuestionDetail($titleSlug: String!) {
       } else {
         await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
       }
+      if (data.notepad && typeof data.notepad === "object") {
+        await setToStorage(STORAGE_KEYS.NOTEPAD, data.notepad);
+      }
       notifyBackgroundUpdate();
       return true;
     } catch (error) {
@@ -1328,6 +1357,7 @@ query getQuestionDetail($titleSlug: String!) {
     await setToStorage(STORAGE_KEYS.REVIEWS, []);
     await setToStorage(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
     await setToStorage(STORAGE_KEYS.DAILY_SESSION, null);
+    await setToStorage(STORAGE_KEYS.NOTEPAD, { content: "", updatedAt: null });
     notifyBackgroundUpdate();
   }
   async function redisperseExistingBacklog(maxDaily = 10) {
@@ -1368,6 +1398,7 @@ query getQuestionDetail($titleSlug: String!) {
     initHistorySync();
     initArchiveControls();
     initConfigTab();
+    initPopupNotepad();
     await refreshHudAndViews();
   });
   function initPixelTabs() {
@@ -2011,5 +2042,64 @@ query getQuestionDetail($titleSlug: String!) {
   function escapeHtml(str) {
     if (!str) return "";
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function initPopupNotepad() {
+    const btn = document.getElementById("hud-notepad-btn");
+    const overlay = document.getElementById("popup-notepad-overlay");
+    const closeBtn = document.getElementById("popup-notepad-close");
+    const textarea = (
+      /** @type {HTMLTextAreaElement} */
+      document.getElementById("popup-notepad-text")
+    );
+    const statusBadge = document.getElementById("popup-notepad-status");
+    const countsSpan = document.getElementById("popup-notepad-counts");
+    const copyBtn = document.getElementById("popup-notepad-copy");
+    if (!btn || !overlay || !textarea) return;
+    function updateCounts() {
+      const val = textarea.value;
+      const lines = val ? val.split("\n").length : 1;
+      if (countsSpan) countsSpan.textContent = `LINES: ${lines} \u2022 CHARS: ${val.length}`;
+    }
+    btn.addEventListener("click", async () => {
+      const data = await getNotepad();
+      textarea.value = data?.content || "";
+      updateCounts();
+      overlay.style.display = "flex";
+      textarea.focus();
+    });
+    closeBtn?.addEventListener("click", () => {
+      overlay.style.display = "none";
+    });
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) {
+        overlay.style.display = "none";
+      }
+    });
+    let saveTimeout = null;
+    textarea.addEventListener("input", () => {
+      updateCounts();
+      if (statusBadge) statusBadge.textContent = "SAVING...";
+      if (saveTimeout) clearTimeout(saveTimeout);
+      saveTimeout = setTimeout(async () => {
+        await saveNotepad({ content: textarea.value });
+        if (statusBadge) statusBadge.textContent = "SAVED \u{1F4BE}";
+      }, 300);
+    });
+    copyBtn?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(textarea.value);
+        copyBtn.textContent = "COPIED! \u{1F4CB}";
+        setTimeout(() => {
+          copyBtn.textContent = "COPY";
+        }, 1500);
+      } catch {
+        textarea.select();
+        document.execCommand("copy");
+        copyBtn.textContent = "COPIED! \u{1F4CB}";
+        setTimeout(() => {
+          copyBtn.textContent = "COPY";
+        }, 1500);
+      }
+    });
   }
 })();

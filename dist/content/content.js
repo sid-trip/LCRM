@@ -414,13 +414,15 @@ query getQuestionDetail($titleSlug: String!) {
     PROBLEMS: "leetrepeat_problems",
     SETTINGS: "leetrepeat_settings",
     REVIEWS: "leetrepeat_reviews_history",
-    DAILY_SESSION: "leetrepeat_daily_session"
+    DAILY_SESSION: "leetrepeat_daily_session",
+    NOTEPAD: "leetrepeat_notepad"
   };
   var memoryStore = {
     [STORAGE_KEYS.PROBLEMS]: {},
     [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS },
     [STORAGE_KEYS.REVIEWS]: [],
-    [STORAGE_KEYS.DAILY_SESSION]: null
+    [STORAGE_KEYS.DAILY_SESSION]: null,
+    [STORAGE_KEYS.NOTEPAD]: { content: "", updatedAt: null }
   };
   function isChromeStorageAvailable() {
     return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
@@ -471,6 +473,44 @@ query getQuestionDetail($titleSlug: String!) {
     await setToStorage(STORAGE_KEYS.PROBLEMS, problems);
     notifyBackgroundUpdate();
     return updated;
+  }
+  async function getNotepad() {
+    const data = await getFromStorage(STORAGE_KEYS.NOTEPAD);
+    if (!data || typeof data !== "object") {
+      return { content: "", updatedAt: null };
+    }
+    return {
+      content: typeof data.content === "string" ? data.content : "",
+      updatedAt: data.updatedAt || null,
+      buttonPos: data.buttonPos || null,
+      windowPos: data.windowPos || null
+    };
+  }
+  async function saveNotepad(notepadData) {
+    const current = await getNotepad();
+    const updated = {
+      ...current,
+      ...typeof notepadData === "string" ? { content: notepadData } : notepadData,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    await setToStorage(STORAGE_KEYS.NOTEPAD, updated);
+    return updated;
+  }
+  async function getNotepadButtonPos() {
+    const notepad = await getNotepad();
+    return notepad.buttonPos || null;
+  }
+  async function saveNotepadButtonPos(pos) {
+    const notepad = await getNotepad();
+    return saveNotepad({ ...notepad, buttonPos: pos });
+  }
+  async function updateProblemNotes(slug, notes) {
+    if (!slug) return null;
+    const problem = await getProblem(slug);
+    if (!problem) {
+      return saveProblem({ slug, notes });
+    }
+    return saveProblem({ ...problem, notes });
   }
   async function getSettings() {
     const settings = await getFromStorage(STORAGE_KEYS.SETTINGS);
@@ -620,6 +660,610 @@ query getQuestionDetail($titleSlug: String!) {
     }
   }
 
+  // src/core/easterEggs.js
+  var KONAMI_CODE = [
+    "ArrowUp",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "ArrowLeft",
+    "ArrowRight",
+    "b",
+    "a"
+  ];
+  function createKonamiTracker(onSuccess) {
+    let currentIndex = 0;
+    return function handleKey(key) {
+      const expected = KONAMI_CODE[currentIndex];
+      if (key.toLowerCase() === expected.toLowerCase()) {
+        currentIndex++;
+        if (currentIndex === KONAMI_CODE.length) {
+          currentIndex = 0;
+          if (typeof onSuccess === "function") onSuccess();
+          return true;
+        }
+      } else {
+        if (key.toLowerCase() === KONAMI_CODE[0].toLowerCase()) {
+          currentIndex = 1;
+        } else {
+          currentIndex = 0;
+        }
+      }
+      return false;
+    };
+  }
+
+  // src/core/animeFx.js
+  var SCREEN_ATTACKS = [
+    // Dragon Ball Z
+    {
+      id: "kamehameha",
+      name: "Kamehameha",
+      anime: "Dragon Ball Z",
+      badgeColor: "#8be9fd",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-kamehameha";
+        container.innerHTML = `
+        <div class="lr-screen-flash blue-flash"></div>
+        <div class="lr-charge-orb">
+          <div class="lr-charge-ring ring-1"></div>
+          <div class="lr-charge-ring ring-2"></div>
+          <div class="lr-charge-core"></div>
+        </div>
+        <div class="lr-energy-beam">
+          <div class="lr-beam-core"></div>
+          <div class="lr-beam-plasma"></div>
+          <div class="lr-beam-sparks"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u2605 KAMEHAMEHA! \u2605</span>
+          <span class="lr-attack-sub">DRAGON BALL Z \u2022 100x KAIOKEN</span>
+        </div>
+      `;
+      }
+    },
+    {
+      id: "spirit-bomb",
+      name: "Spirit Bomb",
+      anime: "Dragon Ball Z",
+      badgeColor: "#50fa7b",
+      duration: 3500,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-spirit-bomb";
+        container.innerHTML = `
+        <div class="lr-spirit-sphere">
+          <div class="lr-spirit-glow"></div>
+          <div class="lr-spirit-particles"></div>
+        </div>
+        <div class="lr-attack-banner bottom-banner">
+          <span class="lr-attack-title">\u2605 SUPER SPIRIT BOMB! \u2605</span>
+          <span class="lr-attack-sub">DRAGON BALL Z \u2022 CPU ENERGY LENT</span>
+        </div>
+      `;
+      }
+    },
+    // Naruto
+    {
+      id: "chidori",
+      name: "Chidori (1000 Birds)",
+      anime: "Naruto",
+      badgeColor: "#8be9fd",
+      duration: 3e3,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-chidori";
+        container.innerHTML = `
+        <div class="lr-screen-flash lightning-flash"></div>
+        <svg class="lr-lightning-svg" viewBox="0 0 1000 600" preserveAspectRatio="none">
+          <path class="lightning-bolt bolt-1" d="M0,300 L250,220 L220,330 L500,180 L480,290 L750,150 L720,270 L1000,240" />
+          <path class="lightning-bolt bolt-2" d="M0,280 L200,380 L350,260 L450,420 L650,230 L800,390 L1000,310" />
+          <path class="lightning-bolt bolt-3" d="M150,0 L280,240 L400,210 L520,380 L700,320 L850,500 L950,450" />
+          <path class="lightning-bolt bolt-4" d="M850,0 L700,200 L760,280 L550,390 L400,340 L250,550 L100,500" />
+        </svg>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u26A1 CHIDORI (ONE THOUSAND BIRDS) \u26A1</span>
+          <span class="lr-attack-sub">NARUTO \u2022 LIGHTNING BLADE</span>
+        </div>
+      `;
+      }
+    },
+    {
+      id: "rasengan",
+      name: "Rasengan",
+      anime: "Naruto",
+      badgeColor: "#8be9fd",
+      duration: 3e3,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-rasengan";
+        container.innerHTML = `
+        <div class="lr-rasengan-orb">
+          <div class="lr-rasengan-vortex vortex-1"></div>
+          <div class="lr-rasengan-vortex vortex-2"></div>
+          <div class="lr-rasengan-core"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F300} RASENGAN! \u{1F300}</span>
+          <span class="lr-attack-sub">NARUTO \u2022 SPIRALING CHAKRA SPHERE</span>
+        </div>
+      `;
+      }
+    },
+    // Black Clover
+    {
+      id: "dimension-slash",
+      name: "Dark Magic: Dimension Slash",
+      anime: "Black Clover",
+      badgeColor: "#ff79c6",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-dimension-slash";
+        container.innerHTML = `
+        <div class="lr-screen-flash dark-flash"></div>
+        <div class="lr-slash-cut">
+          <div class="lr-slash-line"></div>
+          <div class="lr-slash-dark-energy"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u2694\uFE0F DARK CLOAKED DIMENSION SLASH \u2694\uFE0F</span>
+          <span class="lr-attack-sub">BLACK CLOVER \u2022 CAPTAIN YAMI SUKEHIRO</span>
+        </div>
+      `;
+      }
+    },
+    {
+      id: "anti-magic-blade",
+      name: "Demon-Slayer Black Slash",
+      anime: "Black Clover",
+      badgeColor: "#ff5555",
+      duration: 3e3,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-anti-magic";
+        container.innerHTML = `
+        <div class="lr-black-slash-arc"></div>
+        <div class="lr-black-bull-insignia">\u2663</div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u2605 BLACK ASTA: NEVER GIVING UP! \u2605</span>
+          <span class="lr-attack-sub">BLACK CLOVER \u2022 5-LEAF GRIMOIRE</span>
+        </div>
+      `;
+      }
+    },
+    // Bleach
+    {
+      id: "getsuga-tensho",
+      name: "Getsuga Tensho",
+      anime: "Bleach",
+      badgeColor: "#ff5555",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-getsuga";
+        container.innerHTML = `
+        <div class="lr-screen-flash crimson-flash"></div>
+        <div class="lr-getsuga-crescent">
+          <div class="lr-getsuga-blade"></div>
+          <div class="lr-getsuga-aura"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F5E1}\uFE0F BANKAI: KUROI GETSUGA TENSHO! \u{1F5E1}\uFE0F</span>
+          <span class="lr-attack-sub">BLEACH \u2022 TENSA ZANGETSU</span>
+        </div>
+      `;
+      }
+    },
+    // Tensura (Slime)
+    {
+      id: "megiddo",
+      name: "Megiddo (God's Wrath)",
+      anime: "Tensura",
+      badgeColor: "#f1fa8c",
+      duration: 3600,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-megiddo";
+        let lasers = "";
+        for (let i = 0; i < 18; i++) {
+          const left = Math.floor(Math.random() * 95) + 2;
+          const delay = (Math.random() * 1.5).toFixed(2);
+          lasers += `<div class="lr-megiddo-laser" style="left:${left}%; animation-delay:${delay}s;"></div>`;
+        }
+        container.innerHTML = `
+        <div class="lr-screen-flash holy-flash"></div>
+        <div class="lr-megiddo-sky">${lasers}</div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F4A7} MEGIDDO: GOD'S WRATH \u{1F4A7}</span>
+          <span class="lr-attack-sub">TENSURA \u2022 DEMON LORD RIMURU TEMPEST</span>
+        </div>
+      `;
+      }
+    },
+    {
+      id: "hellflare",
+      name: "Hellflare Explosion",
+      anime: "Tensura",
+      badgeColor: "#ff5555",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-hellflare";
+        container.innerHTML = `
+        <div class="lr-hellflare-dome">
+          <div class="lr-hellflare-fire"></div>
+          <div class="lr-hellflare-core"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F525} HELLFLARE (OGRE FLAME) \u{1F525}</span>
+          <span class="lr-attack-sub">TENSURA \u2022 COMMANDER BENIMARU</span>
+        </div>
+      `;
+      }
+    },
+    // Mushoku Tensei
+    {
+      id: "mushoku-stone-cannon",
+      name: "Chantless Magic: Stone Cannon",
+      anime: "Mushoku Tensei",
+      badgeColor: "#8be9fd",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-mushoku-magic";
+        container.innerHTML = `
+        <div class="lr-magic-circle-wrapper">
+          <div class="lr-magic-circle-outer"></div>
+          <div class="lr-magic-circle-runes">\u2726 \u2727 \u2742 \u273A \u06DE \u2726 \u2727 \u2742</div>
+          <div class="lr-magic-circle-inner"></div>
+        </div>
+        <div class="lr-stone-cannon-projectile">
+          <div class="lr-sonic-ring ring-a"></div>
+          <div class="lr-sonic-ring ring-b"></div>
+          <div class="lr-stone-bullet"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1FA84} CHANTLESS MAGIC: STONE CANNON \u{1FA84}</span>
+          <span class="lr-attack-sub">MUSHOKU TENSEI \u2022 RUDEUS GREYRAT</span>
+        </div>
+      `;
+      }
+    },
+    // Iruma Demon School
+    {
+      id: "iruma-demon-arrow",
+      name: "Babyls Wicked Phase: Demon Bow",
+      anime: "Mairimashita! Iruma-kun",
+      badgeColor: "#bd93f9",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-iruma-bow";
+        container.innerHTML = `
+        <div class="lr-demon-wings-overlay"></div>
+        <div class="lr-demon-arrow-path">
+          <div class="lr-demon-arrow-head"></div>
+          <div class="lr-demon-fire-trail"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F608} WICKED PHASE: DEMON ARROW \u{1F608}</span>
+          <span class="lr-attack-sub">IRUMA-KUN \u2022 ROYAL ONE SUCCESSION</span>
+        </div>
+      `;
+      }
+    },
+    // JoJo's Bizarre Adventure
+    {
+      id: "za-warudo",
+      name: "Za Warudo (Time Stop)",
+      anime: "JoJo's Bizarre Adventure",
+      badgeColor: "#f1fa8c",
+      duration: 3500,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-za-warudo";
+        let kanji = "";
+        for (let i = 0; i < 14; i++) {
+          const left = Math.floor(Math.random() * 90) + 5;
+          const delay = (Math.random() * 1.2).toFixed(2);
+          kanji += `<span class="lr-jojo-kanji" style="left:${left}%; animation-delay:${delay}s;">\u30B4</span>`;
+        }
+        container.innerHTML = `
+        <div class="lr-time-inversion-wave"></div>
+        <div class="lr-jojo-kanji-container">${kanji}</div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u23F3 ZA WARUDO! TOKI WO TOMARE! \u23F3</span>
+          <span class="lr-attack-sub">JOJO'S BIZARRE ADVENTURE \u2022 TIME STOP</span>
+        </div>
+      `;
+      }
+    },
+    // Jujutsu Kaisen
+    {
+      id: "unlimited-void",
+      name: "Domain Expansion: Unlimited Void",
+      anime: "Jujutsu Kaisen",
+      badgeColor: "#8be9fd",
+      duration: 3600,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-unlimited-void";
+        container.innerHTML = `
+        <div class="lr-cosmos-blackhole">
+          <div class="lr-blackhole-core"></div>
+          <div class="lr-blackhole-accretion"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F91E} DOMAIN EXPANSION: UNLIMITED VOID \u{1F91E}</span>
+          <span class="lr-attack-sub">JUJUTSU KAISEN \u2022 SATORU GOJO</span>
+        </div>
+      `;
+      }
+    },
+    {
+      id: "sukuna-cleave",
+      name: "Malevolent Shrine: Dismantle",
+      anime: "Jujutsu Kaisen",
+      badgeColor: "#ff5555",
+      duration: 3e3,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-sukuna-cleave";
+        container.innerHTML = `
+        <div class="lr-screen-flash blood-flash"></div>
+        <div class="lr-cleave-grid">
+          <div class="lr-slash-line slash-h1"></div>
+          <div class="lr-slash-line slash-h2"></div>
+          <div class="lr-slash-line slash-v1"></div>
+          <div class="lr-slash-line slash-d1"></div>
+          <div class="lr-slash-line slash-d2"></div>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1FA78} MALEVOLENT SHRINE: CLEAVE & DISMANTLE \u{1FA78}</span>
+          <span class="lr-attack-sub">JUJUTSU KAISEN \u2022 RYOMEN SUKUNA</span>
+        </div>
+      `;
+      }
+    },
+    // Solo Leveling
+    {
+      id: "solo-arise",
+      name: "Shadow Extraction: ARISE",
+      anime: "Solo Leveling",
+      badgeColor: "#bd93f9",
+      duration: 3500,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-arise";
+        container.innerHTML = `
+        <div class="lr-shadow-mist-bottom"></div>
+        <div class="lr-shadow-monarch-eyes">
+          <span class="lr-eye eye-left"></span>
+          <span class="lr-eye eye-right"></span>
+        </div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F5E1}\uFE0F SHADOW EXTRACTION: "ARISE" \u{1F5E1}\uFE0F</span>
+          <span class="lr-attack-sub">SOLO LEVELING \u2022 SUNG JIN-WOO</span>
+        </div>
+      `;
+      }
+    },
+    // Attack on Titan
+    {
+      id: "titan-lightning",
+      name: "Colossal Titan Strike",
+      anime: "Attack on Titan",
+      badgeColor: "#f1fa8c",
+      duration: 3400,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-titan";
+        container.innerHTML = `
+        <div class="lr-titan-lightning-bolt"></div>
+        <div class="lr-titan-steam-clouds"></div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u26A1 TITAN TRANSFORMATION LIGHTNING \u26A1</span>
+          <span class="lr-attack-sub">ATTACK ON TITAN \u2022 TATAKAE!</span>
+        </div>
+      `;
+      }
+    },
+    // Demon Slayer
+    {
+      id: "hinokami-kagura",
+      name: "Hinokami Kagura",
+      anime: "Demon Slayer",
+      badgeColor: "#ff5555",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-hinokami";
+        container.innerHTML = `
+        <div class="lr-sun-flame-arc"></div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F525} HINOKAMI KAGURA: DANCE OF THE FIRE GOD \u{1F525}</span>
+          <span class="lr-attack-sub">DEMON SLAYER \u2022 SUN BREATHING</span>
+        </div>
+      `;
+      }
+    },
+    // One Piece
+    {
+      id: "gear-5",
+      name: "Gear 5: Drums of Liberation",
+      anime: "One Piece",
+      badgeColor: "#ffffff",
+      duration: 3200,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-gear5";
+        container.innerHTML = `
+        <div class="lr-joyboy-clouds"></div>
+        <div class="lr-cartoon-lightning-slam">\u26A1</div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u{1F3F4}\u200D\u2620\uFE0F GEAR 5: DRUMS OF LIBERATION \u{1F3F4}\u200D\u2620\uFE0F</span>
+          <span class="lr-attack-sub">ONE PIECE \u2022 WARRIOR OF LIBERATION</span>
+        </div>
+      `;
+      }
+    },
+    // Cyberpunk: Edgerunners
+    {
+      id: "sandevistan",
+      name: "Military Sandevistan",
+      anime: "Cyberpunk: Edgerunners",
+      badgeColor: "#50fa7b",
+      duration: 3e3,
+      render(container) {
+        container.className = "lr-fx-container lr-fx-sandevistan";
+        container.innerHTML = `
+        <div class="lr-sandevistan-trails"></div>
+        <div class="lr-attack-banner">
+          <span class="lr-attack-title">\u26A1 MILITARY SANDEVISTAN OVERDRIVE \u26A1</span>
+          <span class="lr-attack-sub">CYBERPUNK EDGERUNNERS \u2022 DAVID MARTINEZ</span>
+        </div>
+      `;
+      }
+    }
+  ];
+  var NOTEPAD_THEMES = [
+    {
+      id: "theme-ichigo-bankai",
+      name: "Ichigo Hollow / Bankai",
+      anime: "Bleach",
+      title: "\u2605 BANKAI: TENSA ZANGETSU \u2605",
+      badge: "HOLLOW ICHIGO \u{1F5E1}\uFE0F",
+      duration: 22e3
+    },
+    {
+      id: "theme-super-saiyan",
+      name: "Super Saiyan Awakening",
+      anime: "Dragon Ball Z",
+      title: "\u2605 SUPER SAIYAN OVERDRIVE \u2605",
+      badge: "POWER LEVEL > 9000 \u{1F4A5}",
+      duration: 22e3
+    },
+    {
+      id: "theme-nine-tails",
+      name: "Nine-Tails Kurama Chakra",
+      anime: "Naruto",
+      title: "\u2605 NINE-TAILS CHAKRA MODE \u2605",
+      badge: "KURAMA JINCHURIKI \u{1F98A}",
+      duration: 22e3
+    },
+    {
+      id: "theme-black-asta",
+      name: "Black Asta Anti-Magic",
+      anime: "Black Clover",
+      title: "\u2605 5-LEAF ANTI-MAGIC GRIMOIRE \u2605",
+      badge: "BLACK BULL \u2663",
+      duration: 22e3
+    },
+    {
+      id: "theme-rimuru-slime",
+      name: "Tempest Slime Matrix",
+      anime: "Tensura",
+      title: "\u2605 GREAT SAGE / RAPHAEL \u2605",
+      badge: "RIMURU SLIME (\u30FB\u03C9\u30FB)",
+      duration: 22e3
+    },
+    {
+      id: "theme-iruma-wicked",
+      name: "Babyls Wicked Phase",
+      anime: "Mairimashita! Iruma-kun",
+      title: "\u2605 BABYLS WICKED PHASE \u2605",
+      badge: "ROYAL ONE \u{1F608}",
+      duration: 22e3
+    },
+    {
+      id: "theme-mushoku-magic",
+      name: "Water Saint Magic",
+      anime: "Mushoku Tensei",
+      title: "\u2605 CHANTLESS MAGIC RUNES \u2605",
+      badge: "WATER SAINT \u{1FA84}",
+      duration: 22e3
+    },
+    {
+      id: "theme-black-flash",
+      name: "Cursed Energy: Black Flash",
+      anime: "Jujutsu Kaisen",
+      title: "\u2605 BLACK FLASH DISTORTION \u2605",
+      badge: "SPARKS OF BLACK \u26A1",
+      duration: 22e3
+    },
+    {
+      id: "theme-jojo-stand",
+      name: "Stand Aura Menacing",
+      anime: "JoJo's Bizarre Adventure",
+      title: "\u2605 STAND POWER AWAKENED \u2605",
+      badge: "MENACING \u30B4\u30B4",
+      duration: 22e3
+    },
+    {
+      id: "theme-edgerunners-glitch",
+      name: "Sandevistan Neural Glitch",
+      anime: "Cyberpunk: Edgerunners",
+      title: "\u2605 SANDEVISTAN NEURAL LINK \u2605",
+      badge: "CYBERPSYCHOSIS 0% \u26A1",
+      duration: 22e3
+    }
+  ];
+  var activeTakeoverTimeout = null;
+  var activeTakeoverTheme = null;
+  function executeScreenAttack(attackId = null) {
+    const attack = attackId ? SCREEN_ATTACKS.find((a) => a.id === attackId) || SCREEN_ATTACKS[0] : SCREEN_ATTACKS[Math.floor(Math.random() * SCREEN_ATTACKS.length)];
+    if (!attack) return null;
+    const existing = document.getElementById("lr-screen-attack-root");
+    if (existing) existing.remove();
+    const container = document.createElement("div");
+    container.id = "lr-screen-attack-root";
+    attack.render(container);
+    const target = document.body || document.documentElement;
+    if (target) {
+      target.appendChild(container);
+    }
+    setTimeout(() => {
+      if (container.parentElement) {
+        container.style.opacity = "0";
+        container.style.transition = "opacity 0.4s ease";
+        setTimeout(() => container.remove(), 400);
+      }
+    }, attack.duration || 3200);
+    return attack;
+  }
+  function applyNotepadTheme(modalElement, themeId = null, customDuration = null) {
+    if (!modalElement) return null;
+    const theme = themeId ? NOTEPAD_THEMES.find((t) => t.id === themeId) || NOTEPAD_THEMES[0] : NOTEPAD_THEMES[Math.floor(Math.random() * NOTEPAD_THEMES.length)];
+    if (!theme) return null;
+    for (const t of NOTEPAD_THEMES) {
+      modalElement.classList.remove(t.id);
+    }
+    if (activeTakeoverTimeout) {
+      clearTimeout(activeTakeoverTimeout);
+      activeTakeoverTimeout = null;
+    }
+    modalElement.classList.add(theme.id);
+    activeTakeoverTheme = theme;
+    const titleEl = modalElement.querySelector(".lr-notepad-title");
+    const originalTitle = titleEl ? titleEl.getAttribute("data-original-title") || titleEl.textContent : "8-BIT NOTEPAD";
+    if (titleEl && !titleEl.getAttribute("data-original-title")) {
+      titleEl.setAttribute("data-original-title", originalTitle);
+    }
+    if (titleEl) {
+      titleEl.textContent = theme.title;
+    }
+    const statusBadge = modalElement.querySelector(".lr-notepad-status");
+    const originalStatus = statusBadge ? statusBadge.textContent : "SAVED \u{1F4BE}";
+    if (statusBadge) {
+      statusBadge.textContent = theme.badge;
+    }
+    const duration = customDuration || theme.duration || 2e4;
+    activeTakeoverTimeout = setTimeout(() => {
+      modalElement.classList.remove(theme.id);
+      activeTakeoverTheme = null;
+      if (titleEl) {
+        titleEl.textContent = originalTitle;
+      }
+      if (statusBadge) {
+        statusBadge.textContent = originalStatus;
+      }
+    }, duration);
+    return theme;
+  }
+  function triggerRandomVisualEasterEgg(modalElement = null) {
+    if (modalElement && Math.random() < 0.5) {
+      return applyNotepadTheme(modalElement);
+    }
+    return executeScreenAttack();
+  }
+
   // src/content/content.js
   var lastProcessedSubmissionTime = 0;
   var lastProcessedSubmissionId = null;
@@ -731,6 +1375,11 @@ query getQuestionDetail($titleSlug: String!) {
             showCelebratoryModal(problemMeta, existingRecord, submissionDetails, settings, pastDates);
           }
         );
+        if (Math.random() < 0.4) {
+          setTimeout(() => {
+            executeScreenAttack();
+          }, 1200);
+        }
       } catch (err) {
         console.error("[LeetRecall] Auto-save review failed:", err);
       }
@@ -865,6 +1514,11 @@ query getQuestionDetail($titleSlug: String!) {
         });
         showPixelToast(`\u2605 #${problemMeta.frontendId} ENROLLED IN SRS! \u2605`);
         updateFloatingWidget();
+        if (Math.random() < 0.4) {
+          setTimeout(() => {
+            executeScreenAttack();
+          }, 600);
+        }
       } catch (err) {
         console.error("[LeetRecall] Save failed:", err);
       }
@@ -1078,12 +1732,356 @@ query getQuestionDetail($titleSlug: String!) {
       }
     }, 5e3);
   }
+  var currentNotepadModal = null;
+  var activeNotepadTab = "global";
+  var notepadSaveTimeout = null;
+  async function initDraggableNotepadButton() {
+    let button = document.getElementById("leetrepeat-notepad-button");
+    if (!button) {
+      button = document.createElement("div");
+      button.id = "leetrepeat-notepad-button";
+      button.title = "Drag to reposition \u2022 Click to open 8-Bit Notepad";
+      button.innerHTML = `
+      <span class="widget-icon">\u{1F4DD}</span>
+      <span>NOTEPAD</span>
+    `;
+      appendToPage(button);
+    }
+    try {
+      const savedPos = await getNotepadButtonPos();
+      if (savedPos && savedPos.left && savedPos.top) {
+        const leftNum = parseInt(savedPos.left, 10);
+        const topNum = parseInt(savedPos.top, 10);
+        if (!isNaN(leftNum) && !isNaN(topNum)) {
+          const clampLeft = Math.max(8, Math.min(window.innerWidth - 130, leftNum));
+          const clampTop = Math.max(8, Math.min(window.innerHeight - 50, topNum));
+          button.style.left = `${clampLeft}px`;
+          button.style.top = `${clampTop}px`;
+          button.style.right = "auto";
+          button.style.bottom = "auto";
+        }
+      }
+    } catch (err) {
+    }
+    let isDragging = false;
+    let hasMoved = false;
+    let startX = 0;
+    let startY = 0;
+    let shiftX = 0;
+    let shiftY = 0;
+    function onMouseDown(e) {
+      if (e.button !== 0) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      hasMoved = false;
+      isDragging = false;
+      const rect = button.getBoundingClientRect();
+      shiftX = e.clientX - rect.left;
+      shiftY = e.clientY - rect.top;
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onMouseUp);
+    }
+    function onMouseMove(e) {
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!hasMoved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+        hasMoved = true;
+        isDragging = true;
+        button.classList.add("is-dragging");
+      }
+      if (isDragging) {
+        e.preventDefault();
+        let newLeft = e.clientX - shiftX;
+        let newTop = e.clientY - shiftY;
+        const maxLeft = Math.max(10, window.innerWidth - button.offsetWidth - 8);
+        const maxTop = Math.max(10, window.innerHeight - button.offsetHeight - 8);
+        newLeft = Math.max(8, Math.min(maxLeft, newLeft));
+        newTop = Math.max(8, Math.min(maxTop, newTop));
+        button.style.left = `${newLeft}px`;
+        button.style.top = `${newTop}px`;
+        button.style.right = "auto";
+        button.style.bottom = "auto";
+      }
+    }
+    async function onMouseUp(e) {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+      if (isDragging) {
+        button.classList.remove("is-dragging");
+        try {
+          await saveNotepadButtonPos({
+            left: button.style.left,
+            top: button.style.top
+          });
+        } catch {
+        }
+        setTimeout(() => {
+          isDragging = false;
+          hasMoved = false;
+        }, 50);
+      } else if (!hasMoved) {
+        toggleNotepadModal();
+      }
+    }
+    button.addEventListener("mousedown", onMouseDown);
+  }
+  async function toggleNotepadModal() {
+    if (currentNotepadModal) {
+      currentNotepadModal.remove();
+      currentNotepadModal = null;
+      return;
+    }
+    const slug = parseSlugFromUrl(window.location.pathname);
+    let problem = null;
+    if (slug) {
+      try {
+        problem = await getProblem(slug);
+      } catch {
+      }
+    }
+    const notepadData = await getNotepad();
+    const globalContent = notepadData?.content || "";
+    const problemContent = problem?.notes || "";
+    const modal = document.createElement("div");
+    modal.id = "leetrepeat-notepad-modal";
+    modal.innerHTML = `
+    <div class="lr-notepad-header" id="lr-notepad-drag-handle">
+      <div class="lr-notepad-title-group">
+        <span style="font-size:13px;">\u{1F4DD}</span>
+        <span class="lr-notepad-title">8-BIT NOTEPAD</span>
+        <span class="lr-notepad-status" id="lr-notepad-status">SAVED \u{1F4BE}</span>
+      </div>
+      <div class="lr-notepad-header-actions">
+        <button class="lr-notepad-icon-btn lr-notepad-close-btn" id="lr-notepad-close" title="Close Notepad">[X]</button>
+      </div>
+    </div>
+
+    <div class="lr-notepad-tabs">
+      <button class="lr-notepad-tab-btn ${activeNotepadTab === "global" ? "active" : ""}" data-tab="global">
+        \u{1F310} ALL THINGS
+      </button>
+      ${slug ? `
+        <button class="lr-notepad-tab-btn ${activeNotepadTab === "problem" ? "active" : ""}" data-tab="problem">
+          \u{1F47E} THIS QUEST ${problem?.frontendId && problem.frontendId !== "?" ? `(#${problem.frontendId})` : ""}
+        </button>
+      ` : ""}
+    </div>
+
+    <div class="lr-notepad-body">
+      <textarea
+        id="lr-notepad-input"
+        class="lr-notepad-textarea"
+        placeholder="> Write notes, algorithms, edge cases, formulas, or anything you need..."
+        spellcheck="false"
+      >${activeNotepadTab === "global" ? escapeHtml(globalContent) : escapeHtml(problemContent)}</textarea>
+    </div>
+
+    <div class="lr-notepad-footer">
+      <span class="lr-notepad-counts" id="lr-notepad-counts">LINES: 1 \u2022 CHARS: 0</span>
+      <div class="lr-notepad-footer-actions">
+        <button class="lr-btn lr-btn-secondary" id="lr-notepad-copy-btn" style="padding:4px 8px;font-size:7px;">COPY</button>
+        <button class="lr-btn lr-btn-secondary" id="lr-notepad-clear-btn" style="padding:4px 8px;font-size:7px;color:#ff5555;">CLEAR</button>
+      </div>
+    </div>
+  `;
+    appendToPage(modal);
+    currentNotepadModal = modal;
+    const textarea = modal.querySelector("#lr-notepad-input");
+    const statusBadge = modal.querySelector("#lr-notepad-status");
+    const countsSpan = modal.querySelector("#lr-notepad-counts");
+    const closeBtn = modal.querySelector("#lr-notepad-close");
+    const copyBtn = modal.querySelector("#lr-notepad-copy-btn");
+    const clearBtn = modal.querySelector("#lr-notepad-clear-btn");
+    const dragHandle = modal.querySelector("#lr-notepad-drag-handle");
+    const tabButtons = modal.querySelectorAll(".lr-notepad-tab-btn");
+    function updateCounts() {
+      const val = textarea.value;
+      const lines = val ? val.split("\n").length : 1;
+      const chars = val.length;
+      countsSpan.textContent = `LINES: ${lines} \u2022 CHARS: ${chars}`;
+    }
+    updateCounts();
+    textarea.focus();
+    setupModalDrag(modal, dragHandle);
+    let typingKeystrokes = 0;
+    textarea.addEventListener("input", () => {
+      updateCounts();
+      statusBadge.textContent = "SAVING...";
+      statusBadge.classList.add("saving");
+      typingKeystrokes++;
+      if (typingKeystrokes % 75 === 0 && Math.random() < 0.35) {
+        triggerRandomVisualEasterEgg(modal);
+      }
+      const lower = textarea.value.toLowerCase();
+      if (lower.includes("bankai")) {
+        applyNotepadTheme(modal, "theme-ichigo-bankai");
+      } else if (lower.includes("kamehameha")) {
+        executeScreenAttack("kamehameha");
+      } else if (lower.includes("chidori")) {
+        executeScreenAttack("chidori");
+      } else if (lower.includes("dimension slash") || lower.includes("yami")) {
+        executeScreenAttack("dimension-slash");
+      } else if (lower.includes("za warudo") || lower.includes("toki wo tomare")) {
+        executeScreenAttack("za-warudo");
+      } else if (lower.includes("megiddo")) {
+        executeScreenAttack("megiddo");
+      } else if (lower.includes("super saiyan")) {
+        applyNotepadTheme(modal, "theme-super-saiyan");
+      } else if (lower.includes("kurama") || lower.includes("nine tails")) {
+        applyNotepadTheme(modal, "theme-nine-tails");
+      } else if (lower.includes("slime") || lower.includes("rimuru")) {
+        applyNotepadTheme(modal, "theme-rimuru-slime");
+      } else if (lower.includes("wicked phase") || lower.includes("iruma")) {
+        applyNotepadTheme(modal, "theme-iruma-wicked");
+      } else if (lower.includes("stone cannon") || lower.includes("rudeus")) {
+        executeScreenAttack("mushoku-stone-cannon");
+      }
+      if (notepadSaveTimeout) clearTimeout(notepadSaveTimeout);
+      notepadSaveTimeout = setTimeout(async () => {
+        const text = textarea.value;
+        if (activeNotepadTab === "global") {
+          await saveNotepad({ content: text });
+        } else if (slug) {
+          await updateProblemNotes(slug, text);
+        }
+        statusBadge.textContent = "SAVED \u{1F4BE}";
+        statusBadge.classList.remove("saving");
+      }, 300);
+    });
+    tabButtons.forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const targetTab = btn.getAttribute("data-tab");
+        if (targetTab === activeNotepadTab) return;
+        const currentText = textarea.value;
+        if (activeNotepadTab === "global") {
+          await saveNotepad({ content: currentText });
+        } else if (slug) {
+          await updateProblemNotes(slug, currentText);
+        }
+        activeNotepadTab = targetTab;
+        tabButtons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        if (activeNotepadTab === "global") {
+          const freshNotepad = await getNotepad();
+          textarea.value = freshNotepad?.content || "";
+        } else if (slug) {
+          const freshProblem = await getProblem(slug);
+          textarea.value = freshProblem?.notes || "";
+        }
+        updateCounts();
+        textarea.focus();
+      });
+    });
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(textarea.value);
+        copyBtn.textContent = "COPIED! \u{1F4CB}";
+        setTimeout(() => {
+          copyBtn.textContent = "COPY";
+        }, 1500);
+      } catch {
+        textarea.select();
+        document.execCommand("copy");
+        copyBtn.textContent = "COPIED! \u{1F4CB}";
+        setTimeout(() => {
+          copyBtn.textContent = "COPY";
+        }, 1500);
+      }
+    });
+    clearBtn.addEventListener("click", async () => {
+      if (window.confirm("Clear all notes in this tab?")) {
+        textarea.value = "";
+        updateCounts();
+        if (activeNotepadTab === "global") {
+          await saveNotepad({ content: "" });
+        } else if (slug) {
+          await updateProblemNotes(slug, "");
+        }
+        statusBadge.textContent = "SAVED \u{1F4BE}";
+        statusBadge.classList.remove("saving");
+      }
+    });
+    closeBtn.addEventListener("click", () => {
+      modal.remove();
+      currentNotepadModal = null;
+    });
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        if (currentNotepadModal) {
+          currentNotepadModal.remove();
+          currentNotepadModal = null;
+          document.removeEventListener("keydown", onKeyDown);
+        }
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+  }
+  function setupModalDrag(modal, handle) {
+    let isDragging = false;
+    let startX = 0;
+    let startY = 0;
+    let shiftX = 0;
+    let shiftY = 0;
+    handle.addEventListener("mousedown", (e) => {
+      if (e.target.closest("button")) return;
+      isDragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      const rect = modal.getBoundingClientRect();
+      shiftX = e.clientX - rect.left;
+      shiftY = e.clientY - rect.top;
+      function onMouseMove(ev) {
+        if (!isDragging) return;
+        let newLeft = ev.clientX - shiftX;
+        let newTop = ev.clientY - shiftY;
+        const maxLeft = window.innerWidth - modal.offsetWidth - 10;
+        const maxTop = window.innerHeight - modal.offsetHeight - 10;
+        newLeft = Math.max(10, Math.min(maxLeft, newLeft));
+        newTop = Math.max(10, Math.min(maxTop, newTop));
+        modal.style.left = `${newLeft}px`;
+        modal.style.top = `${newTop}px`;
+        modal.style.right = "auto";
+      }
+      function onMouseUp() {
+        isDragging = false;
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseup", onMouseUp);
+      }
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onMouseUp);
+    });
+  }
+  function initAmbientEasterEggs() {
+    const konamiHandler = createKonamiTracker(() => {
+      executeScreenAttack();
+    });
+    window.addEventListener("keydown", (e) => {
+      konamiHandler(e.key);
+    });
+    function scheduleNextAmbientEgg() {
+      const delay = Math.floor(75e3 + Math.random() * 135e3);
+      setTimeout(() => {
+        if (Math.random() < 0.7) {
+          triggerRandomVisualEasterEgg(currentNotepadModal);
+        }
+        scheduleNextAmbientEgg();
+      }, delay);
+    }
+    scheduleNextAmbientEgg();
+    setTimeout(() => {
+      if (Math.random() < 0.2) {
+        triggerRandomVisualEasterEgg(currentNotepadModal);
+      }
+    }, 15e3);
+  }
   function escapeHtml(str) {
     if (!str) return "";
     return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   injectNetworkInterceptor();
   setTimeout(initFloatingWidget, 1500);
+  setTimeout(initDraggableNotepadButton, 1200);
+  setTimeout(initAmbientEasterEggs, 2e3);
   window.addEventListener("popstate", () => {
     setTimeout(updateFloatingWidget, 1e3);
   });
