@@ -37,9 +37,9 @@ These are absolute rules derived directly from user feedback. **Never violate th
   - High-contrast text: `#ffffff`, `#e0dcf0`
   - Accent / HP / Status: `#50fa7b` (Success/Good), `#8be9fd` (Cyan/Stats), `#ff79c6` (Pink/Streak), `#f1fa8c` (Yellow/Warning), `#ff5555` (Red/Due/Danger), `#bd93f9` (Purple/Mastered)
 - **Monster Tiers**:
-  - Easy problems: `[SLIME]` 🟢
-  - Medium problems: `[GOBLIN]` 🟡
-  - Hard problems: `[DRAGON]` 🔴
+  - Easy problems: `[SLIME]`
+  - Medium problems: `[GOBLIN]`
+  - Hard problems: `[DRAGON]`
 
 ### Rule 3: Text Legibility Is Sacred
 - **Scanlines**: Do **NOT** enable horizontal CRT scanlines that cross over text. Heavy scanlines made text unreadable in small extension windows.
@@ -52,7 +52,7 @@ These are absolute rules derived directly from user feedback. **Never violate th
 - If the user resubmits the same problem later that same day (optimizing runtime, trying another language, retesting):
   - Do **NOT** recount days or recalculate `nextReviewDate`, `interval`, or `repetitions`.
   - Save performance stats (runtime/memory) via `recordSubmissionOnly`.
-  - Display the retro pixel toast: `★ #[id] ALREADY RECORDED TODAY! • NEXT: [nextDate] ★`.
+  - Display the retro pixel toast: ` #[id] ALREADY RECORDED TODAY! • NEXT: [nextDate] `.
   - Do **NOT** prompt the user with enrollment modals.
 
 ### Rule 5: Zero False-Solve Tolerance (Strict Submission Filtering)
